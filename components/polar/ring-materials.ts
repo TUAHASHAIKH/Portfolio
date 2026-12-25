@@ -19,7 +19,9 @@ const vertex = `${common}${surface}
 void main(){vUv=uv;vPos=position;vec4 mv=modelViewMatrix*vec4(position,1.);vDepth=-mv.z;gl_Position=projectionMatrix*mv;}`
 
 export function makeRingMaterials(assets: RingAssets, wind: THREE.Texture) {
-  const shared = { ...skyUniforms, night, time:{value:0}, opacity:{value:0}, screenLift:{value:0}, eye:{value:new THREE.Vector3()}, resolution:{value:new THREE.Vector2(1,1)} }
+  // The live sky uniforms, including its baked texture, are attached below:
+  // cloning a material cannot copy a render target's texture.
+  const shared = { ...skyUniforms, skyLattice:{value:null}, night, time:{value:0}, opacity:{value:0}, screenLift:{value:0}, eye:{value:new THREE.Vector3()}, resolution:{value:new THREE.Vector2(1,1)} }
   const make = (vertexShader: string, fragmentShader: string, uniforms: Record<string,THREE.IUniform> = {}, additive = false) => new THREE.ShaderMaterial({
     uniforms:Object.fromEntries(Object.entries({...shared,...uniforms}).map(([key,uniform])=>[key,{value:uniform.value}])), vertexShader:vertexShader.replace(/gl_Position=([^;]+);/g,'gl_Position=$1;gl_Position.y+=screenLift*gl_Position.w;'), fragmentShader,
     transparent:true,depthWrite:!additive,side:THREE.DoubleSide,

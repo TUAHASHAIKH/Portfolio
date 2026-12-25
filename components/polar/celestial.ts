@@ -1,11 +1,14 @@
 // Shared sky and refraction backdrop. Slowly advected noise folds the aurora
 // into ribbons; fine rays follow those folds instead of forming vertical bars.
+export const LATTICE = { width: 1024, height: 128 }
+export const starHash = 'float starHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}'
 export const celestial = `
-uniform float skyTime;uniform float starTravel;uniform float skyMotion;uniform float skySeed;
-float starHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+uniform float skyTime;uniform float starTravel;uniform float skyMotion;uniform float skySeed;uniform sampler2D skyLattice;
+${starHash}
+// skyLattice holds starHash for every grid cell; see sky-lattice.ts.
 float skyNoise(vec2 p){
   vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-  return mix(mix(starHash(i),starHash(i+vec2(1.,0.)),f.x),mix(starHash(i+vec2(0.,1.)),starHash(i+1.),f.x),f.y);
+  return texture2D(skyLattice,(i+f+.5)/vec2(${LATTICE.width}.,${LATTICE.height}.)).r;
 }
 float skyCloud(vec2 p){return skyNoise(p)*.57+skyNoise(p*2.03+7.1)*.28+skyNoise(p*4.07+13.7)*.15;}
 vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
@@ -31,7 +34,9 @@ vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
   // Two curved emission sheets: a bright lower hem, translucent green
   // body, and a long teal tail. Warping the entire sheet keeps rays attached
   // to the folds as they advect, rather than scrolling a striped texture.
-  for(int i=0;i<2;i++){
+  // No fold hangs below .7, and its halo there fades by e^-24 per screen height:
+  // under .4 it is less than a tenth of one display level, so shade nothing.
+  if(uv.y>.4)for(int i=0;i<2;i++){
     float k=float(i),flow=t*.23;
     float x=(uv.x-.5)*min(aspect,1.8)+.5;
     float drift=flow*.32+k*1.9;

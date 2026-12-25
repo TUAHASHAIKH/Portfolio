@@ -4,6 +4,7 @@ import { night } from './theme-uniform'
 import { ThemeLighting } from './theme-lighting'
 import { celestial } from './celestial'
 import { skyUniforms } from './sky-motion'
+import { bakeSkyLattice } from './sky-lattice'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -308,14 +309,18 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   useEffect(() => {
     let cancelled = false
     const target = new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
+    const lattice = bakeSkyLattice(gl).then(baked => {
+      if (!cancelled) skyUniforms.skyLattice.value = baked.texture
+      return baked
+    })
     // Queue hero shader compilation before the first visible draw. Waiting on
     // parallel compilation avoids blocking the first animation frame on link.
-    void compileForTarget(gl,scene,camera,target).then(() => {
+    void Promise.all([compileForTarget(gl,scene,camera,target),lattice]).then(() => {
       if (!cancelled) { prepared.current = true; invalidate() }
     }).catch(error => {
       if (!cancelled) { console.error('Landscape shader preparation:',error); prepared.current = true; invalidate() }
     }).finally(() => target.dispose())
-    return () => { cancelled = true }
+    return () => { cancelled = true; void lattice.then(baked => baked.dispose(), () => {}) }
   }, [gl,scene,camera,invalidate])
   useEffect(() => () => Object.values(surfaces).forEach(material => material.dispose()), [surfaces])
   useFrame((_, frameDelta) => {
