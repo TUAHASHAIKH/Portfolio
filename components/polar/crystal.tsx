@@ -62,6 +62,8 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
   const fields = useMemo(() => [frost,projectsFrost,aboutFrost], [frost,projectsFrost,aboutFrost])
   const interactions = useMemo(() => [interaction,projectsInteraction,aboutInteraction], [])
   const surfaces = useMemo(() => [assets,assets.projects,assets.about], [assets])
+  // Also decides whether the pointer needs testing against the ice at all: false
+  // from a group's raycast skips its children, thousands of triangles each.
   const interactive = (index: number) => {
     const state=crystalJourney(journey.current.value)
     return state[`${CRYSTAL_KINDS[index]}Interactive`]
@@ -306,7 +308,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
   return <group ref={rig} name="portfolio-crystals">
     <mesh ref={backdrop} position={[0,0,-4]} material={materials.background} renderOrder={7} onBeforeRender={unclip}><planeGeometry args={[40,30]} /></mesh>
     <group ref={crystals}>
-    {surfaces.map((surface,index)=><group key={CRYSTAL_KINDS[index]} ref={shards[index]} name={`${CRYSTAL_KINDS[index]}-crystal`} onPointerMove={event=>move(index,event)} onPointerOut={()=>leave(index)} onClick={event=>explore(index,event)}>
+    {surfaces.map((surface,index)=><group key={CRYSTAL_KINDS[index]} ref={shards[index]} name={`${CRYSTAL_KINDS[index]}-crystal`} onPointerMove={event=>move(index,event)} onPointerOut={()=>leave(index)} onClick={event=>explore(index,event)} raycast={()=>interactive(index)?undefined:false}>
       <mesh ref={iceMeshes[index]} geometry={surface.geometry} renderOrder={12} onBeforeRender={unclip}>
         <MeshTransmissionMaterial transparent ref={material => prepareIce(material as unknown as THREE.MeshPhysicalMaterial,index)} resolution={1} buffer={buffer.texture} samples={8} color="#e0e8ef" roughness={.65} roughnessMap={surface.roughness} normalMap={surface.normal} normalScale={new THREE.Vector2(1,1)} envMap={assets.environment} envMapIntensity={.91} envMapRotation={new THREE.Euler(0,Math.PI,0)} ior={1.18} reflectivity={.3} thickness={2} transmission={1} chromaticAberration={.1} anisotropicBlur={0} temporalDistortion={0} />
       </mesh>
