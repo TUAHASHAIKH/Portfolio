@@ -19,14 +19,15 @@ export function GlitchEffects() {
       played.set(element, performance.now())
       animations.get(element)?.cancel()
       const shift = (Math.random() > .5 ? 1 : -1) * 2
-      const base = getComputedStyle(element).transform
-      const translate = (offset: number) => `${base === 'none' ? '' : base} translateX(${offset}px)`
+      // Crystal labels follow their crystal through `transform` in every frame.
+      // Animating that same property held them still until the effect was over,
+      // then dropped them into place. `translate` adds to it instead.
       const animation = element.animate([
-        { clipPath: reveal ? 'inset(0 100% 0 0)' : 'inset(0)', transform: translate(-shift), opacity: .8, offset: 0 },
-        { clipPath: 'polygon(0 0,100% 0,100% 31%,76% 31%,76% 45%,100% 45%,100% 100%,0 100%,0 70%,19% 70%,19% 56%,0 56%)', transform: translate(shift), opacity: .9, offset: .22 },
-        { clipPath: 'inset(0)', transform: translate(0), opacity: 1, offset: .45 },
-        { clipPath: 'polygon(0 0,100% 0,100% 58%,86% 58%,86% 74%,100% 74%,100% 100%,0 100%,0 40%,12% 40%,12% 28%,0 28%)', transform: translate(-shift * .5), opacity: .86, offset: .65 },
-        { clipPath: 'inset(0)', transform: translate(0), opacity: 1, offset: 1 },
+        { clipPath: reveal ? 'inset(0 100% 0 0)' : 'inset(0)', translate: `${-shift}px`, opacity: .8, offset: 0 },
+        { clipPath: 'polygon(0 0,100% 0,100% 31%,76% 31%,76% 45%,100% 45%,100% 100%,0 100%,0 70%,19% 70%,19% 56%,0 56%)', translate: `${shift}px`, opacity: .9, offset: .22 },
+        { clipPath: 'inset(0)', translate: '0px', opacity: 1, offset: .45 },
+        { clipPath: 'polygon(0 0,100% 0,100% 58%,86% 58%,86% 74%,100% 74%,100% 100%,0 100%,0 40%,12% 40%,12% 28%,0 28%)', translate: `${-shift * .5}px`, opacity: .86, offset: .65 },
+        { clipPath: 'inset(0)', translate: '0px', opacity: 1, offset: 1 },
       ], { duration: reveal ? 650 : 250, delay, easing: 'steps(1,end)' })
       animations.set(element, animation)
       animation.onfinish = () => { animation.cancel(); if (animations.get(element) === animation) animations.delete(element) }
