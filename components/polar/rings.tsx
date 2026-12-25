@@ -62,6 +62,7 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
       // The final image pass, not this scene, reads these two (see post-pipeline.ts).
       gl.initTexture(assets.blue);gl.initTexture(assets.scroll)
       const previous=gl.getRenderTarget()
+      for(const material of materials.materials)material.visible=true
       try{gl.setRenderTarget(target);gl.render(warmScene,warmCamera)}
       finally{gl.setRenderTarget(previous);target.dispose()}
       gl.domElement.closest('#app')?.setAttribute('data-rings-ready','true')
@@ -134,6 +135,10 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     materials.core.uniforms.glow.value=travel.coreGlow
     materials.core.uniforms.forming.value=reduced?0:travel.forming
     materials.core.uniforms.pixelRatio.value=drawnRatio(gl)
+    // At zero strength these layers change no pixel but would still cover many.
+    materials.accretion.visible=materials.accretion.uniforms.opacity.value>0&&night.value>0
+    materials.background.visible=materials.background.uniforms.opacity.value>0
+    materials.halo.visible=materials.chamberField.visible=travel.chamber>0
   },.15)
   return <group ref={root} name="ring-passage" matrixAutoUpdate={false} visible={false}>
     <mesh material={materials.background} renderOrder={8} frustumCulled={false} raycast={()=>{}}><planeGeometry args={[2,2]} /></mesh>

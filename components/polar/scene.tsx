@@ -160,7 +160,10 @@ function Ice({ assets, cursor, engaged, reduced, intro, journey, lift }: { asset
     batch.material.uniforms.materialize.value = landing.iceReveal
     batch.material.uniforms.time.value = idle.current
     const arrival=landing.breathing
-    if(outline.current)outline.current.opacity=p>8.6&&!reduced?returning.scatter*returning.arrival*.32:0
+    if(outline.current){
+      outline.current.opacity=p>8.6&&!reduced?returning.scatter*returning.arrival*.32:0
+      outline.current.visible=outline.current.opacity>0||!landing.complete
+    }
     resources.forEach((piece, index) => {
       const mesh = piece.transform
       const distance = piece.center.distanceTo(cursor)
@@ -379,6 +382,9 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
       material.uniforms.introAlpha.value = material===surfaces.mountain?landing.mountainAlpha:landing.terrainAlpha
     }
     surfaces.snowBed.uniforms.introAlpha.value=landing.terrainAlpha
+    // It discards every pixel in daylight. The hidden entrance still draws it once,
+    // so that the first nightfall does not have to wait for its shader.
+    surfaces.snowBed.visible=night.value>=.001||!landing.complete
     surfaces.haze.uniforms.introAlpha.value=landing.mist
     surfaces.sky.uniforms.reveal.value=landing.sky
     const app = gl.domElement.closest('#app'), introduced = String(landing.introduced)
