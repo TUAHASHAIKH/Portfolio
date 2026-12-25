@@ -9,6 +9,7 @@ import { createRef, useCallback, useEffect, useMemo, useRef, useState, type RefO
 import * as THREE from 'three'
 import { loadCrystalAssets, type CrystalAssets } from './crystal-assets'
 import { CRYSTAL_KINDS, crystalJourney, crystalPose, journeyView, type Journey } from './journey'
+import { ringJourney } from './ring-journey'
 import { useCrystalFrost, type CrystalInteraction } from './crystal-frost'
 import { CrystalPlexus } from './crystal-plexus'
 import { CrystalAnnotations } from './crystal-annotations'
@@ -17,7 +18,7 @@ import { portfolioAudio } from './audio-engine'
 import { compileForTarget } from './shader-preparation'
 
 function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAssets; noise: THREE.Texture; journey: RefObject<Journey>; reduced: boolean }) {
-  const rig = useRef<THREE.Group>(null), crystals = useRef<THREE.Group>(null)
+  const rig = useRef<THREE.Group>(null), crystals = useRef<THREE.Group>(null), backdrop = useRef<THREE.Mesh>(null)
   const shards = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Group>()), [])
   const iceMeshes = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Mesh>()), [])
   const rearMeshes = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Mesh>()), [])
@@ -258,6 +259,13 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
       )
       shard.scale.setScalar(size.width < 700 ? .68 : index===0 ? 1 : index===1 ? .88 : .9)
     })
+    if (backdrop.current) {
+      // Closed ice is opaque. Drawing the sky after it lets the depth test skip
+      // every pixel the ice hides. Fading ice and the rings blend over the sky,
+      // so they still need it first, until the rings' own backdrop replaces it.
+      backdrop.current.renderOrder = opening.progress === 0 && p <= 3.25 ? 13 : 7
+      backdrop.current.visible = ringJourney(p).opacity < 1
+    }
     materials.background.uniforms.alpha.value = travel.mist
     materials.background.uniforms.time.value = time.current
     materials.background.uniforms.aspect.value = size.width/size.height
@@ -265,7 +273,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     materials.background.uniforms.scroll.value = p
   }, .1)
   return <group ref={rig} name="portfolio-crystals">
-    <mesh position={[0,0,-4]} material={materials.background} renderOrder={7}><planeGeometry args={[40,30]} /></mesh>
+    <mesh ref={backdrop} position={[0,0,-4]} material={materials.background} renderOrder={7}><planeGeometry args={[40,30]} /></mesh>
     <group ref={crystals}>
     {surfaces.map((surface,index)=><group key={CRYSTAL_KINDS[index]} ref={shards[index]} name={`${CRYSTAL_KINDS[index]}-crystal`} onPointerMove={event=>move(index,event)} onPointerOut={()=>leave(index)} onClick={event=>explore(index,event)}>
       <mesh ref={iceMeshes[index]} geometry={surface.geometry} renderOrder={12}>
