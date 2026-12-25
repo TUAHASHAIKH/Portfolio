@@ -45,7 +45,12 @@ export function PolarExperience() {
     let centering: number | null = null
     let intentUntil = 0
     let wheelRemainder = 0
+    let viewport = window.innerHeight
     const pointer={x:0,y:0},scrollPointer={x:0,y:0}
+    // A live list, already up to date whenever it is read. A selector would
+    // search the whole page again for every wheel and touch event.
+    const details=document.getElementsByTagName('dialog')
+    const detailOpen=()=>{for(const detail of details)if(detail.open)return true;return false}
     const point=(event:PointerEvent)=>{pointer.x=event.clientX;pointer.y=event.clientY}
     // Scroll events only sample position; layout is measured when the track resizes.
     const update = () => {
@@ -62,7 +67,7 @@ export function PolarExperience() {
       scrollPointer.x=pointer.x;scrollPointer.y=pointer.y
     }
     const reverseLoop=(pixels:number)=>{
-      if(document.querySelector('dialog[open]'))return
+      if(detailOpen())return
       const target=reverseScrollTarget(journey.current.reverseTarget,pixels,window.scrollY,distance)
       if(target===undefined)return
       cancelCenter()
@@ -74,7 +79,7 @@ export function PolarExperience() {
       window.scrollTo({top:distance*journeyToScroll(target)/JOURNEY_END,behavior:'instant'})
     }
     const wheel=(event:WheelEvent)=>{
-      if(event.defaultPrevented||!event.cancelable||event.ctrlKey||event.metaKey||document.querySelector('dialog[open]'))return
+      if(event.defaultPrevented||!event.cancelable||event.ctrlKey||event.metaKey||detailOpen())return
       if(Math.abs(event.deltaX)>Math.abs(event.deltaY)||!event.deltaY)return
       // Native wheel animation and the scene spring used to ease the same
       // gesture twice. Sample wheel intent once; the scene owns its easing.
@@ -84,8 +89,8 @@ export function PolarExperience() {
       const toPixels=(value:number)=>distance*journeyToScroll(value)/JOURNEY_END
       const current=state.forwardTarget!==undefined?distance+toPixels(state.forwardTarget-JOURNEY_END)
         :state.reverseTarget!==undefined?toPixels(state.reverseTarget)-distance:toPixels(state.target)
-      const pixels=wheelPixels(event.deltaY,event.deltaMode,window.innerHeight)
-      const target=boundedScrollTarget(current,toPixels(state.value),pixels,window.innerHeight*.9)+wheelRemainder
+      const pixels=wheelPixels(event.deltaY,event.deltaMode,viewport)
+      const target=boundedScrollTarget(current,toPixels(state.value),pixels,viewport*.9)+wheelRemainder
       delete state.forwardTarget
       delete state.reverseTarget
       window.scrollTo({top:Math.max(0,Math.min(distance,target)),behavior:'instant'})
@@ -104,11 +109,11 @@ export function PolarExperience() {
     let touchStart:number|null=null
     const touch=(event:TouchEvent)=>{
       touchStart=null
-      if(event.touches.length!==1||document.querySelector('dialog[open]'))return
+      if(event.touches.length!==1||detailOpen())return
       cancelCenter();touchStart=event.touches[0].clientY
     }
     const drag=(event:TouchEvent)=>{
-      if(touchStart===null||event.touches.length!==1||document.querySelector('dialog[open]')){touchStart=null;return}
+      if(touchStart===null||event.touches.length!==1||detailOpen()){touchStart=null;return}
       cancelCenter()
       const next=event.touches[0].clientY,delta=next-touchStart
       if(delta>0){delete journey.current.forwardTarget;reverseLoop(delta)}
@@ -124,7 +129,7 @@ export function PolarExperience() {
     }
     const navigationKey = (event: KeyboardEvent) => {
       // Page and arrow keys belong to the detail's scroll container while open.
-      if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||ownsNavigationKey(event.target)||document.querySelector('dialog[open]'))return
+      if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||ownsNavigationKey(event.target)||detailOpen())return
       if(event.key==='Home'||event.key==='End'){
         delete journey.current.forwardTarget
         delete journey.current.reverseTarget
@@ -148,6 +153,7 @@ export function PolarExperience() {
       update()
     }
     const measure = () => {
+      viewport = window.innerHeight
       const nextDistance = journeyDistance()
       // Moving the page or dropping a gesture here would interrupt a swipe.
       if(nextDistance===distance)return
