@@ -145,7 +145,11 @@ function Ice({ assets, cursor, engaged, reduced, intro, journey, lift }: { asset
   const mesh = useRef<THREE.Mesh>(null)
   const batch = useMemo(() => makeIceBatch(assets), [assets])
   const resources = useMemo(() => assets.pieces.map(piece => {
-    return { ...piece, transform: new THREE.Object3D(), motion: { fast: 0, slow: 0 } as Motion, bounce: { fast: 0, slow: 0 } as Motion, point: piece.center.clone() }
+    const { x, y, z } = piece.seed
+    return {
+      ...piece, transform: new THREE.Object3D(), motion: { fast: 0, slow: 0 } as Motion, bounce: { fast: 0, slow: 0 } as Motion, point: piece.center.clone(),
+      anchored: THREE.MathUtils.smoothstep(piece.center.y, .45, .7), spread: THREE.MathUtils.lerp(.5, 2, z), phase: x * 12.342, turn: [y * 30, z * 30, x * 30],
+    }
   }), [assets])
   useEffect(() => () => batch.dispose(), [batch])
   useFrame((_, frameDelta) => {
@@ -164,37 +168,37 @@ function Ice({ assets, cursor, engaged, reduced, intro, journey, lift }: { asset
       outline.current.opacity=p>8.6&&!reduced?returning.scatter*returning.arrival*.32:0
       outline.current.visible=outline.current.opacity>0||!landing.complete
     }
+    const time=idle.current, swell=Math.cos(-time)*.5+.5
+    // Every block eases by the same share of its remaining way, as damp() would.
+    const bounceShare=1-Math.exp(-pointerResponse*delta), blockShare=1-Math.exp(-blockResponse*delta)
+    const { lerp }=THREE.MathUtils
     resources.forEach((piece, index) => {
-      const mesh = piece.transform
-      const distance = piece.center.distanceTo(cursor)
-      const influence = 1 - THREE.MathUtils.smoothstep(distance, 1, 3)
-      const anchored = THREE.MathUtils.smoothstep(piece.center.y, .45, .7)
+      const { transform: mesh, anchored, bounce, motion, turn }=piece
       // Reference motion: two intersecting waves open individual blocks, while
       // the cursor's local opening varies with each block's original random seed.
-      const time=idle.current
-      const breathing=.2*(Math.sin(-time*2+piece.center.x)*.5+.5)*(Math.cos(-time)*.5+.5)*THREE.MathUtils.lerp(.5,2,piece.seed.z)
-      const hover=engaged.current?influence*(.5+.3*Math.sin(time+piece.seed.x*12.342)*piece.seed.y):0
+      const breathing=.2*(Math.sin(-time*2+piece.center.x)*.5+.5)*swell*piece.spread
+      const hover=engaged.current?(1-THREE.MathUtils.smoothstep(piece.center.distanceTo(cursor),1,3))*(.5+.3*Math.sin(time+piece.phase)*piece.seed.y):0
       const opening=reduced?0:Math.max(breathing,hover)*hero*arrival
       const target=opening*anchored
       // Ground bounce follows the opening even on anchored bottom blocks.
-      piece.bounce.fast=reduced?0:THREE.MathUtils.damp(piece.bounce.fast,opening,pointerResponse,delta)
-      piece.bounce.slow=reduced?0:THREE.MathUtils.damp(piece.bounce.slow,piece.bounce.fast,pointerResponse,delta)
+      bounce.fast=reduced?0:lerp(bounce.fast,opening,bounceShare)
+      bounce.slow=reduced?0:lerp(bounce.slow,bounce.fast,bounceShare)
       // Preserve the reference's two-stage easing without the previous extra slowdown.
-      piece.motion.fast = reduced?0:THREE.MathUtils.damp(piece.motion.fast, target, blockResponse, delta)
-      piece.motion.slow = reduced?0:THREE.MathUtils.damp(piece.motion.slow, piece.motion.fast, blockResponse, delta)
+      motion.fast=reduced?0:lerp(motion.fast,target,blockShare)
+      motion.slow=reduced?0:lerp(motion.slow,motion.fast,blockShare)
       // Assembly is scroll-driven, so reversal retraces the same loose pieces
       // without waiting for the hover spring or replaying an intro timer.
       const assembly=p>8.6&&!reduced?returning.scatter*anchored*(.5+piece.seed.y*.15):0
-      const amount = piece.motion.slow+assembly
+      const amount = motion.slow+assembly
       mesh.position.copy(piece.center).addScaledVector(piece.center, amount)
       mesh.rotation.set(
-        Math.cos(piece.seed.y * 30 + amount * 2) * amount * .5,
-        Math.cos(piece.seed.z * 30 + amount * 2) * amount * .5,
-        Math.cos(piece.seed.x * 30 + amount * 2) * amount * .5,
+        Math.cos(turn[0] + amount * 2) * amount * .5,
+        Math.cos(turn[1] + amount * 2) * amount * .5,
+        Math.cos(turn[2] + amount * 2) * amount * .5,
         'YZX',
       )
       mesh.updateMatrix()
-      batch.write(index, mesh.matrix, amount, piece.bounce.slow)
+      batch.write(index, mesh.matrix, amount, bounce.slow)
       piece.point.copy(mesh.position)
     })
     batch.texture.needsUpdate = true
