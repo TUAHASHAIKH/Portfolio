@@ -26,7 +26,7 @@ const { ParticleFlow } = await import(await load('particle-flow'))
 const { readyJourneyTarget } = await import(await load('scene-readiness'))
 const { adaptResolution, frameBudget, gpuDeadline, recordGpu } = await import(await load('resolution'))
 const { followDisplay } = await import(await load('frame-clock'))
-const { stepWind } = await import(await load('wind-motion'))
+const { WIND_SWAY, windFlake } = await import(await load('wind-motion'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 
 test('empty fluid sleeps, wakes on a stroke, and keeps the full pressure and decay passes', () => {
@@ -186,21 +186,20 @@ test('animation steps follow screen refreshes, not the moment a busy callback st
   assert.equal(refresh, null);assert.equal(clock.getDelta, original)
 })
 
-test('snow drifts evenly in every frame and follows the same path on every display', () => {
-  const run = rate => {
-    const positions = new Float32Array([1, 2, 3, -4, 5, -6]), velocities = new Float32Array(6), seeds = new Float32Array([.2, .8]), moved = []
-    for (let frame = 1; frame <= rate * 3; frame++) {
-      const before = positions[2]
-      stepWind(positions, velocities, seeds, frame / rate, 60 / rate)
-      moved.push(positions[2] - before)
+test('every snowflake is where 60 original wind steps a second would have carried it', () => {
+  for (const seed of [.03, .2, .49, .51, .8, .97]) {
+    const origin = [3, -4, 11], flake = windFlake(...origin, seed), position = [...origin], velocity = [0, 0, 0]
+    for (let step = 1; step <= 60 * 90; step++) {
+      const time = step / 60
+      velocity[0] = (velocity[0] + (Math.sin(time * .2 + seed * 15.6547) + Math.sign(seed - .5) * 2) * .00075 + .0025) * .9
+      velocity[1] = (velocity[1] - .004 * (.5 + .3 * ((seed * 31.342) % 1))) * .9
+      velocity[2] = (velocity[2] + .0025) * .9
+      for (let axis = 0; axis < 3; axis++) position[axis] += velocity[axis]
+      // Snow is still invisible during the first two seconds of the entrance.
+      if (step % 600 && step !== 120) continue
+      const solved = flake.start.map((start, axis) => start + flake.drift[axis] * time + (axis ? 0 : WIND_SWAY * Math.sin(time * .2 + flake.phase)))
+      solved.forEach((value, axis) => assert(Math.abs(value - position[axis]) < 1e-4, `seed ${seed}, ${time} s, axis ${axis}: ${value} instead of ${position[axis]}`))
     }
-    return { positions, moved: moved.slice(-20) }
-  }
-  const reference = run(60)
-  for (const rate of [30, 48, 90, 120, 144]) {
-    const { positions, moved } = run(rate)
-    positions.forEach((value, index) => assert(Math.abs(value - reference.positions[index]) < .01, `${rate} Hz, coordinate ${index}: ${value}`))
-    assert(moved.every(distance => Math.abs(distance * rate / 60 - .0225) < .0001), `${rate} Hz: ${moved}`)
   }
 })
 
