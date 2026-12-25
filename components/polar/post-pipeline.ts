@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { night } from './theme-uniform'
 import { resolution } from './resolution'
 import { compileForTarget, passGeometry } from './shader-preparation'
@@ -176,13 +175,17 @@ export class PostPipeline {
   private bright = target()
   private horizontal = KERNELS.map(() => target())
   private vertical = KERNELS.map(() => target())
-  private quad = new FullScreenQuad()
+  private geometry = passGeometry()
+  private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  private passes = new THREE.Scene()
+  private developPass: THREE.Mesh
+  private presentPass: THREE.Mesh
   private scale = 1
   private area = { value: new THREE.Vector4(1, 1, 1, 1) }
   private grading: Record<string, THREE.IUniform>
   private present: Record<string, THREE.IUniform>
   private brightMaterial: THREE.ShaderMaterial
-  private blurs = KERNELS.map(blurMaterial)
+  private blurs = KERNELS.map(radius => [blurMaterial(radius), blurMaterial(radius)])
   private combineMaterial: THREE.ShaderMaterial
   private developMaterial: THREE.ShaderMaterial
   private presents: THREE.ShaderMaterial[]
@@ -220,6 +223,34 @@ export class PostPipeline {
     }
     this.presents = [[], ['FROST'], ['GATHER', 'FROST'], ['GATHER', 'DISTORT'], ['GATHER', 'DISTORT', 'FROST']]
       .map(flags => material(this.present, presentShader, Object.fromEntries(flags.map(flag => [flag, '']))))
+
+    this.passes.matrixWorldAutoUpdate = false
+    this.pass(this.brightMaterial, this.bright)
+    this.blurs.forEach(([across, down], level) => {
+      across.uniforms.source.value = (level ? this.vertical[level - 1] : this.bright).texture
+      down.uniforms.source.value = this.horizontal[level].texture
+      this.pass(across, this.horizontal[level])
+      this.pass(down, this.vertical[level])
+    })
+    // Nothing reads the first half-blur any more by then, so it can hold the sum.
+    this.pass(this.combineMaterial, this.horizontal[0])
+    this.developPass = this.pass(this.developMaterial, this.developed)
+    this.presentPass = this.pass(this.presents[0], null)
+  }
+
+  // Preparing three to render costs more script than a full-screen triangle does.
+  // The passes therefore share one render call, and each picks its own destination.
+  private pass(material: THREE.Material, destination: THREE.WebGLRenderTarget | null) {
+    const mesh = new THREE.Mesh(this.geometry, material)
+    mesh.frustumCulled = false
+    mesh.renderOrder = this.passes.children.length
+    mesh.onBeforeRender = renderer => {
+      renderer.setRenderTarget(destination)
+      // Tells tile-based phone GPUs not to reload what is about to be overwritten.
+      if (destination) renderer.clear(true, false, false)
+    }
+    this.passes.add(mesh)
+    return mesh
   }
 
   setSize(renderer: THREE.WebGLRenderer, width: number, height: number) {
@@ -230,6 +261,8 @@ export class PostPipeline {
     for (let level = 0; level < KERNELS.length; level++) {
       this.horizontal[level].setSize(x, y)
       this.vertical[level].setSize(x, y)
+      const [across, down] = this.blurs[level]
+      across.uniforms.stride.value.set(1 / x, 0); down.uniforms.stride.value.set(0, 1 / y)
       x = Math.max(1, Math.round(x / 2)); y = Math.max(1, Math.round(y / 2))
     }
     this.cover(this.scale)
@@ -248,18 +281,15 @@ export class PostPipeline {
   // Link every variant against its real destination before the first visible
   // frame, so neither the opening image nor a later scroll gesture waits on one.
   async prepare(renderer: THREE.WebGLRenderer) {
-    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), geometry = passGeometry()
     const group = (materials: THREE.Material[]) => {
       const scene = new THREE.Scene()
-      for (const material of materials) scene.add(new THREE.Mesh(geometry, material))
+      for (const material of materials) scene.add(new THREE.Mesh(this.geometry, material))
       return scene
     }
-    try {
-      await Promise.all([
-        compileForTarget(renderer, group([this.brightMaterial, ...this.blurs, this.combineMaterial, this.developMaterial]), camera, this.bright),
-        compileForTarget(renderer, group(this.presents), camera, null),
-      ])
-    } finally { geometry.dispose() }
+    await Promise.all([
+      compileForTarget(renderer, group([this.brightMaterial, ...this.blurs.flat(), this.combineMaterial, this.developMaterial]), this.camera, this.bright),
+      compileForTarget(renderer, group(this.presents), this.camera, null),
+    ])
     // Some drivers finish a program only when it is first drawn. Touch one pixel
     // of the still-hidden canvas with each variant rather than do that mid-scroll.
     const previous = renderer.getRenderTarget(), autoClear = renderer.autoClear
@@ -267,19 +297,11 @@ export class PostPipeline {
     try {
       renderer.autoClear = false
       renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true)
-      for (const material of this.presents) this.draw(renderer, material, null)
+      for (const material of this.presents) { this.presentPass.material = material; renderer.render(this.presentPass, this.camera) }
     } finally {
       renderer.setScissor(scissor); renderer.setScissorTest(scissorTest)
       renderer.autoClear = autoClear; renderer.setRenderTarget(previous)
     }
-  }
-
-  private draw(renderer: THREE.WebGLRenderer, material: THREE.Material, destination: THREE.WebGLRenderTarget | null) {
-    renderer.setRenderTarget(destination)
-    // Tells tile-based phone GPUs not to reload what is about to be overwritten.
-    if (destination) renderer.clear(true, false, false)
-    this.quad.material = material
-    this.quad.render(renderer)
   }
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, frame: PostFrame) {
@@ -298,24 +320,14 @@ export class PostPipeline {
       const gl = renderer.getContext() as WebGL2RenderingContext
       gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT])
       renderer.autoClear = false
-      this.draw(renderer, this.brightMaterial, this.bright)
-      let source = this.bright
-      for (let level = 0; level < KERNELS.length; level++) {
-        const { source: input, stride } = this.blurs[level].uniforms, { width, height } = this.vertical[level]
-        input.value = source.texture; stride.value.set(1 / width, 0)
-        this.draw(renderer, this.blurs[level], this.horizontal[level])
-        input.value = this.horizontal[level].texture; stride.value.set(0, 1 / height)
-        this.draw(renderer, this.blurs[level], this.vertical[level])
-        source = this.vertical[level]
-      }
-      this.draw(renderer, this.combineMaterial, this.horizontal[0])
       const distorted = frame.distortion > .001 || frame.glitch > .001, frosted = frame.frost > .001
       // Undistorted night frames need no grade, so frost can filter them directly.
       const gather = distorted || frosted && frame.frostAmount > 0 && night.value < 1
-      if (gather) this.draw(renderer, this.developMaterial, this.developed)
+      this.developPass.visible = gather
       present.source.value = gather ? this.developed.texture : this.image.texture
       const [plain, frost, frostGather, distort, distortFrost] = this.presents
-      this.draw(renderer, distorted ? frosted ? distortFrost : distort : !frosted ? plain : gather ? frostGather : frost, null)
+      this.presentPass.material = distorted ? frosted ? distortFrost : distort : !frosted ? plain : gather ? frostGather : frost
+      renderer.render(this.passes, this.camera)
     } finally {
       renderer.autoClear = autoClear
       renderer.setRenderTarget(previous)
@@ -323,7 +335,6 @@ export class PostPipeline {
   }
 
   dispose() {
-    for (const item of [this.image, this.developed, this.bright, ...this.horizontal, ...this.vertical, this.brightMaterial, this.combineMaterial, this.developMaterial, ...this.blurs, ...this.presents]) item.dispose()
-    this.quad.dispose()
+    for (const item of [this.image, this.developed, this.bright, ...this.horizontal, ...this.vertical, this.brightMaterial, this.combineMaterial, this.developMaterial, ...this.blurs.flat(), ...this.presents, this.geometry]) item.dispose()
   }
 }

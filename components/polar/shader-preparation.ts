@@ -1,13 +1,14 @@
 import type * as THREE from 'three'
-import { PlaneGeometry } from 'three'
+import { BufferGeometry, Float32BufferAttribute } from 'three'
 
-// Three's program key also records which attributes a geometry has. Passes are
-// drawn with a full-screen triangle that carries no normals, so preparing them
+// The triangle that full-screen passes are drawn with. Prepare them with it too:
+// three's program key also records which attributes a geometry has, so preparing
 // on a PlaneGeometry linked variants that were never drawn, and the real ones
 // still linked under the first scroll gesture that needed them.
 export function passGeometry() {
-  const geometry = new PlaneGeometry(2, 2)
-  geometry.deleteAttribute('normal')
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3))
+  geometry.setAttribute('uv', new Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2))
   return geometry
 }
 
