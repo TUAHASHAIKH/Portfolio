@@ -59,6 +59,13 @@ html{scrollbar-width:none;scroll-behavior:auto;overscroll-behavior-y:none}html::
 .journey-track{height:2300vh;height:2300svh;position:relative}
 #app{position:sticky;top:0}
 .identity,.intro{--hero-opacity:1}
+/* These change on every frame and fade only the layer that carries them. Kept
+   from inheriting, they no longer restyle everything inside it as well. */
+@property --skills-opacity{syntax:"<number>";inherits:false;initial-value:0}
+@property --projects-opacity{syntax:"<number>";inherits:false;initial-value:0}
+@property --about-opacity{syntax:"<number>";inherits:false;initial-value:0}
+@property --crystal-opacity{syntax:"<number>";inherits:false;initial-value:0}
+@property --contact-opacity{syntax:"<number>";inherits:false;initial-value:0}
 .crystal-readout{--skills-opacity:0;--projects-opacity:0;--about-opacity:0;contain:layout style}
 .crystal-atmosphere{--crystal-opacity:0}
 #ice-measurements{contain:layout style}
