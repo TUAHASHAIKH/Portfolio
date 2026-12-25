@@ -17,12 +17,23 @@ import { detailPose } from './detail-motion'
 import { portfolioAudio } from './audio-engine'
 import { compileForTarget } from './shader-preparation'
 
+// Copy one capture, depth included, into another of the same size and format.
+function copyCapture(renderer: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget) {
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const source = renderer.properties.get(from) as { __webglFramebuffer: WebGLFramebuffer }
+  renderer.setRenderTarget(to)
+  renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, source.__webglFramebuffer)
+  gl.blitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST)
+  renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+}
+
 function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAssets; noise: THREE.Texture; journey: RefObject<Journey>; reduced: boolean }) {
   const rig = useRef<THREE.Group>(null), crystals = useRef<THREE.Group>(null), backdrop = useRef<THREE.Mesh>(null)
   const shards = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Group>()), [])
   const iceMeshes = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Mesh>()), [])
   const rearMeshes = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Mesh>()), [])
   const coreMeshes = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Mesh>()), [])
+  const plexuses = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Group>()), [])
   const detail = useRef({ index: -1, target: 0, progress: 0 })
   const { size, gl, scene, invalidate } = useThree()
   const buffer = useFBO(Math.round(size.width * .75), Math.round(size.height * .75), { type: THREE.HalfFloatType })
@@ -187,22 +198,32 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     })
     // Keep the sky and drifting lines alive across the gap without paying for
     // two HDR captures when neither ice surface can contribute a screen pixel.
-    if (!visibleShards.some(Boolean)) return
-    const previous=gl.getRenderTarget(), alpha=materials.background.uniforms.alpha.value
+    if (!visibleShards.some(Boolean) || !crystals.current) return
+    const previous=gl.getRenderTarget(), autoClear=gl.autoClear, alpha=materials.background.uniforms.alpha.value
     savedResolution.copy(materials.background.uniforms.resolution.value)
     const visible=landscape?.visible
     iceMeshes.forEach(mesh=>{if(mesh.current)mesh.current.visible=false})
     // The embedded logo extends beyond concave parts of the source shell.
     // Include it in refraction, never as an exposed opaque face on closed ice.
     coreMeshes.forEach(mesh=>{if(mesh.current)mesh.current.visible=true})
+    plexuses.forEach(plexus=>{if(plexus.current)plexus.current.visible=false})
     if(landscape) landscape.visible=false
     materials.background.uniforms.alpha.value=1
     materials.background.uniforms.resolution.value.set(buffer.width,buffer.height)
     try {
-      gl.setRenderTarget(backBuffer);gl.clear();gl.render(scene,camera)
+      // Both captures share everything behind the crystals' rear faces. Draw it
+      // once, copy it, then finish each: drifting lines alone, and rear faces too.
+      gl.setRenderTarget(backBuffer);gl.render(scene,camera)
+      copyCapture(gl,backBuffer,buffer)
+      gl.autoClear=false
+      coreMeshes.forEach(mesh=>{if(mesh.current)mesh.current.visible=false})
+      plexuses.forEach(plexus=>{if(plexus.current)plexus.current.visible=true})
+      gl.setRenderTarget(backBuffer);gl.render(crystals.current,camera)
       rearMeshes.forEach((mesh,index)=>{if(mesh.current)mesh.current.visible=visibleShards[index]})
-      gl.setRenderTarget(buffer);gl.clear();gl.render(scene,camera)
+      gl.setRenderTarget(buffer);gl.render(crystals.current,camera)
     } finally {
+      gl.autoClear=autoClear
+      plexuses.forEach(plexus=>{if(plexus.current)plexus.current.visible=true})
       rearMeshes.forEach(mesh=>{if(mesh.current)mesh.current.visible=false})
       coreMeshes.forEach((mesh,index)=>{if(mesh.current)mesh.current.visible=detail.current.index===index&&detailPose(detail.current.progress).shell>0})
       gl.setRenderTarget(previous);materials.background.uniforms.alpha.value=alpha
@@ -283,7 +304,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
         <MeshTransmissionMaterial transparent ref={material => prepareIce(material as unknown as THREE.MeshPhysicalMaterial,index)} side={THREE.BackSide} resolution={1} buffer={backBuffer.texture} samples={8} color="#e0e8ef" roughness={.65} roughnessMap={surface.roughness} normalMap={surface.normal} normalScale={new THREE.Vector2(1,1)} envMap={assets.environment} envMapIntensity={.91} envMapRotation={new THREE.Euler(0,Math.PI,0)} ior={1.18} reflectivity={.3} thickness={2} transmission={1} chromaticAberration={.1} anisotropicBlur={0} temporalDistortion={0} />
       </mesh>
       <mesh ref={coreMeshes[index]} geometry={assets.core} material={materials.core} renderOrder={11} />
-      <CrystalPlexus reduced={reduced} active={shards[index]} radius={surface.geometry.boundingSphere!.radius*.9} />
+      <group ref={plexuses[index]}><CrystalPlexus reduced={reduced} active={shards[index]} radius={surface.geometry.boundingSphere!.radius*.9} /></group>
       <CrystalAnnotations crystal={shards[index]} bounds={surface.geometry.boundingBox!} kind={CRYSTAL_KINDS[index]} journey={journey} />
     </group>)}
     </group>
