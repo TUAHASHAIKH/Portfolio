@@ -94,6 +94,7 @@ export function SocialParticles({core,geometry,volumes,material,journey,reduced,
     // Letters stay readable. The GitHub sculpture keeps the slow full rotation.
   },.16)
   return <mesh ref={plane} name="particle-social-target" position={[0,-9.785,0]} renderOrder={13} visible={false} onPointerMove={hover} onPointerOut={()=>{gl.domElement.style.cursor=''}} onClick={event=>{if(ringJourney(journey.current.value).contact<.1)return;event.stopPropagation();window.open(SOCIAL_LINKS[selected.current].href,'_blank','noopener,noreferrer')}}>
-    <planeGeometry args={[.6,.72]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+    <planeGeometry args={[.6,.72]} />{/* Only the pointer uses this surface. Drawing it, even at zero opacity, made
+    three look its program up again for each side in every frame. */}<meshBasicMaterial visible={false} side={THREE.DoubleSide} />
   </mesh>
 }
