@@ -9,7 +9,12 @@ export const socialIndex = (index: number) => ((index%SOCIAL_LINKS.length)+SOCIA
 
 // Code-native silhouettes become extruded particle surfaces in the worker.
 // They use no web fonts, downloaded bitmaps, or platform-dependent glyphs.
-export function socialMasks() {
+// Reading a canvas back waits for the graphics chip, so the scene has them drawn
+// behind the loading screen. The worker takes its copies away for good.
+let drawn: Uint8Array<ArrayBuffer>[] | undefined
+export const socialMasks = () => (drawn ??= drawMasks()).map(mask => mask.slice())
+
+function drawMasks() {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=256
   const ctx=canvas.getContext('2d')!
   ctx.scale(256/24,256/24)

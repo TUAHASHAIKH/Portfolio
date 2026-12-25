@@ -24,6 +24,7 @@ import { advanceLanding, landingPose } from './landing-motion'
 import { ringJourney } from './ring-journey'
 import { advanceJourney, forwardAtBoundary, reverseAtBoundary } from './journey-motion'
 import { portfolioAudio } from './audio-engine'
+import { socialMasks } from './social-links'
 import { glitchEnvelope } from './glitch-motion'
 import { ease, range, curtainHeight, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
 
@@ -476,6 +477,8 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
       if (cancelled) result.dispose()
       else { loaded = result; setAssets(result) }
     }).catch(error => { if (!cancelled) { console.error('Polar scene:', error); setFailed(true); onReady() } })
+    // There is nothing else to do until those files are in.
+    socialMasks()
     return () => { cancelled = true; loaded?.dispose() }
   // Initialize the GPU assets once per renderer, independently of overlay state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
