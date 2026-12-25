@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { night } from './theme-uniform'
+import { resolution } from './resolution'
 import { compileForTarget, passGeometry } from './shader-preparation'
 
 // Every full-screen pass reads and writes the whole HDR image, which is what an
@@ -9,6 +10,12 @@ import { compileForTarget, passGeometry } from './shader-preparation'
 // in a single pass that writes straight to the canvas. Effects that gather several
 // points still filter the graded image, so only those use an intermediate buffer.
 const vertexShader = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}'
+
+// The scene may cover only the lower left of its buffers (see resolution.ts).
+// Never let filtering reach the unused texels beside it.
+const covered = `
+  uniform vec4 area;
+  vec2 within(vec2 uv){return min(uv*area.xy,area.zw);}`
 
 // Grade in display space, bloom in linear light, then convert once for the screen.
 const develop = `
@@ -63,12 +70,13 @@ const presentShader = `
   uniform float time;
   uniform float aspect;
   varying vec2 vUv;
+  ${covered}
   ${develop}
   vec3 image(vec2 uv){
     #ifdef GATHER
-      return texture2D(source,uv).rgb;
+      return texture2D(source,within(uv)).rgb;
     #else
-      return develop(texture2D(source,uv).rgb)+texture2D(bloom,uv).rgb;
+      return develop(texture2D(source,within(uv)).rgb)+texture2D(bloom,uv).rgb;
     #endif
   }
   #ifdef DISTORT
@@ -169,6 +177,8 @@ export class PostPipeline {
   private horizontal = KERNELS.map(() => target())
   private vertical = KERNELS.map(() => target())
   private quad = new FullScreenQuad()
+  private scale = 1
+  private area = { value: new THREE.Vector4(1, 1, 1, 1) }
   private grading: Record<string, THREE.IUniform>
   private present: Record<string, THREE.IUniform>
   private brightMaterial: THREE.ShaderMaterial
@@ -181,16 +191,17 @@ export class PostPipeline {
     const material = (uniforms: Record<string, THREE.IUniform>, fragmentShader: string, defines: Record<string, string> = {}) =>
       new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, defines, uniforms, vertexShader, fragmentShader })
     this.grading = { night, grade: { value: grade }, crystalGrade: { value: grade }, crystalMix: { value: 0 }, ringMix: { value: 0 } }
-    this.brightMaterial = material({ ...this.grading, source: { value: this.image.texture } }, `${develop}
+    this.brightMaterial = material({ ...this.grading, area: this.area, source: { value: this.image.texture } }, `${covered}${develop}
       uniform sampler2D source;varying vec2 vUv;
-      vec3 bounded(ivec2 at){return clamp(texelFetch(source,clamp(at,ivec2(0),textureSize(source,0)-1),0).rgb,0.,1.);}
+      vec3 bounded(ivec2 at,ivec2 last){return clamp(texelFetch(source,clamp(at,ivec2(0),last),0).rgb,0.,1.);}
       vec3 boundedAverage(){
         // Grading bounds each pixel before bloom averages its neighbours. Keep
         // that order, or one bright grain would spread more light than it has.
-        vec2 at=vUv*vec2(textureSize(source,0))-.5,f=fract(at);ivec2 i=ivec2(floor(at));
-        return mix(mix(bounded(i),bounded(i+ivec2(1,0)),f.x),mix(bounded(i+ivec2(0,1)),bounded(i+1),f.x),f.y);
+        vec2 extent=floor(vec2(textureSize(source,0))*area.xy+.5),at=vUv*extent-.5,f=fract(at);
+        ivec2 i=ivec2(floor(at)),last=ivec2(extent)-1;
+        return mix(mix(bounded(i,last),bounded(i+ivec2(1,0),last),f.x),mix(bounded(i+ivec2(0,1),last),bounded(i+1,last),f.x),f.y);
       }
-      void main(){vec3 color=texture2D(source,vUv).rgb;
+      void main(){vec3 color=texture2D(source,within(vUv)).rgb;
         if(night<1.)color=mix(daylight(boundedAverage()),color,night);
         gl_FragColor=vec4(color,1.)*smoothstep(${BLOOM_THRESHOLD},${BLOOM_THRESHOLD}+.01,luminance(color));}`)
     this.combineMaterial = material({
@@ -198,11 +209,11 @@ export class PostPipeline {
       ...Object.fromEntries(this.vertical.map((level, index) => [`level${index}`, { value: level.texture }])),
     }, `uniform float strength;${KERNELS.map((_, index) => `uniform sampler2D level${index};`).join('')}varying vec2 vUv;
       void main(){gl_FragColor=vec4(3.*strength*(${WEIGHTS.map((weight, index) => `${weight.toFixed(6)}*texture2D(level${index},vUv).rgb`).join('+')}),1.);}`)
-    this.developMaterial = material({ ...this.grading, source: { value: this.image.texture }, bloom: { value: this.horizontal[0].texture } }, `${develop}
+    this.developMaterial = material({ ...this.grading, area: this.area, source: { value: this.image.texture }, bloom: { value: this.horizontal[0].texture } }, `${covered}${develop}
       uniform sampler2D source;uniform sampler2D bloom;varying vec2 vUv;
-      void main(){gl_FragColor=vec4(develop(texture2D(source,vUv).rgb)+texture2D(bloom,vUv).rgb,1.);}`)
+      void main(){gl_FragColor=vec4(develop(texture2D(source,within(vUv)).rgb)+texture2D(bloom,vUv).rgb,1.);}`)
     this.present = {
-      ...this.grading, source: { value: this.image.texture }, bloom: { value: this.horizontal[0].texture },
+      ...this.grading, area: this.area, source: { value: this.image.texture }, bloom: { value: this.horizontal[0].texture },
       blocks: { value: noise }, blue: { value: noise }, squares: { value: noise },
       distortion: { value: 0 }, curtain: { value: 0 }, glitch: { value: 0 }, glitchSeed: { value: 0 },
       frost: { value: 0 }, frostAmount: { value: 0 }, time: { value: 0 }, aspect: { value: 1 },
@@ -221,6 +232,15 @@ export class PostPipeline {
       this.vertical[level].setSize(x, y)
       x = Math.max(1, Math.round(x / 2)); y = Math.max(1, Math.round(y / 2))
     }
+    this.cover(this.scale)
+  }
+
+  // Resizing a target resets its viewport, so this follows every setSize too.
+  private cover(scale: number) {
+    const { width, height } = this.image, x = Math.max(1, Math.floor(width * scale)), y = Math.max(1, Math.floor(height * scale))
+    this.scale = scale
+    for (const target of [this.image, this.developed]) target.viewport.set(0, 0, x, y)
+    this.area.value.set(x / width, y / height, (x - .5) / width, (y - .5) / height)
   }
 
   // Link every variant against its real destination before the first visible
@@ -263,6 +283,7 @@ export class PostPipeline {
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, frame: PostFrame) {
     const previous = renderer.getRenderTarget(), autoClear = renderer.autoClear
     const { grading, present } = this
+    if (this.scale !== resolution.scale) this.cover(resolution.scale)
     grading.crystalGrade.value = frame.crystalGrade
     grading.crystalMix.value = frame.crystalMix
     grading.ringMix.value = frame.ringMix

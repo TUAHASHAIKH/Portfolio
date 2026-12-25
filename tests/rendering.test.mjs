@@ -24,6 +24,7 @@ const { compileForTarget } = await import(await load('shader-preparation'))
 const { ParticleSimulation } = await import(await load('particle-simulation'))
 const { ParticleFlow } = await import(await load('particle-flow'))
 const { readyJourneyTarget } = await import(await load('scene-readiness'))
+const { adaptResolution, frameBudget, gpuDeadline, recordGpu } = await import(await load('resolution'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 
 test('empty fluid sleeps, wakes on a stroke, and keeps the full pressure and decay passes', () => {
@@ -146,4 +147,74 @@ test('all 150,000 contact grains fit compact buffers with unique texel centers',
   }
   assert.equal(seen.size,count)
   simulation.dispose();volume.dispose();geometry.dispose()
+})
+
+// A 60 Hz screen fed by a device whose GPU time grows with the pixels it draws.
+// `cap` is the shortest frame the browser itself allows, in milliseconds.
+function runDevice(budget, seconds, gpu, { script = 3, cap = 1000 / 60, minimum = .6 } = {}) {
+  const result = { changes: 0, late: 0, frames: 0 }
+  for (let time = 0; time < seconds;) {
+    const work = script + gpu(budget.scale, time), scale = budget.scale
+    const delta = Math.max(cap, Math.ceil(Math.max(script, work - script) / (1000 / 60) - 1e-6) * 1000 / 60) / 1000
+    const deadline = gpuDeadline(budget)
+    if (deadline) recordGpu(budget, script >= deadline ? budget.late > 0 : work <= deadline)
+    adaptResolution(budget, delta, minimum, true)
+    if (budget.scale !== scale) result.changes++
+    if (delta > .0205) result.late++
+    result.frames++
+    time += delta
+  }
+  return result
+}
+
+test('a capable device keeps full resolution and is never questioned', () => {
+  const budget = frameBudget()
+  const { changes, late } = runDevice(budget, 60, scale => 2 + 9 * scale * scale)
+  assert.equal(budget.scale, 1);assert.equal(changes, 0);assert.equal(late, 0)
+  assert.equal(gpuDeadline(budget), 0)
+})
+
+test('an overloaded GPU reaches a sustainable resolution quickly and then stays there', () => {
+  const budget = frameBudget(), cost = scale => 2 + 30 * scale * scale
+  runDevice(budget, 2, cost)
+  assert(budget.scale < .75 && budget.scale >= .6, String(budget.scale))
+  const { changes, late } = runDevice(budget, 120, cost)
+  assert.equal(changes, 0);assert.equal(late, 0)
+})
+
+test('resolution is not spent on lateness that fewer pixels cannot fix', () => {
+  // A power saver that halves the frame rate, then a script that fills the frame.
+  for (const options of [{ cap: 1000 / 30 }, { script: 24 }]) {
+    const budget = frameBudget()
+    runDevice(budget, 20, () => 8, options)
+    assert.equal(budget.scale, 1)
+  }
+})
+
+test('sections of different weight settle on one resolution instead of alternating', () => {
+  const budget = frameBudget(), cost = (scale, time) => 2 + (time % 20 < 10 ? 6 : 20) * scale * scale
+  runDevice(budget, 180, cost)
+  const { changes, late, frames } = runDevice(budget, 120, cost)
+  assert(changes <= 4, `${changes} changes in two minutes`)
+  assert(late / frames < .02, `${late} of ${frames} frames late`)
+})
+
+test('resolution returns once the load has gone, respects its floor and ignores a single stall', () => {
+  const budget = frameBudget()
+  runDevice(budget, 10, scale => 60 * scale * scale)
+  assert.equal(budget.scale, .6)
+  runDevice(budget, 40, scale => 3 * scale * scale)
+  assert.equal(budget.scale, 1)
+  adaptResolution(budget, 1.4, .6, true)
+  runDevice(budget, 5, scale => 3 * scale * scale)
+  assert.equal(budget.scale, 1)
+})
+
+test('a device below ten frames per second is helped too, but two stalls in a row are not such a device', () => {
+  const budget = frameBudget()
+  runDevice(budget, 10, scale => 140 * scale * scale)
+  assert.equal(budget.scale, .6)
+  const loading = frameBudget()
+  for (const delta of [1.4, .9, 1 / 60, 1 / 60, .3, .2]) adaptResolution(loading, delta, .6, true)
+  assert.equal(loading.scale, 1)
 })

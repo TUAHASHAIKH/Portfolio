@@ -10,6 +10,7 @@ import { ringJourney } from './ring-journey'
 import { makeRingMaterials } from './ring-materials'
 import { SocialParticles } from './social-particles'
 import { compileForTarget } from './shader-preparation'
+import { drawnRatio } from './resolution'
 
 export function Rings(props: { journey: React.RefObject<Journey>; noise: THREE.Texture; reduced: boolean }) {
   const { gl } = useThree()
@@ -98,7 +99,7 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     view.scale.makeScale(lens,lens,1)
     root.current.matrix.copy(camera.matrixWorld).multiply(view.scale).multiply(virtual.matrixWorldInverse)
     root.current.matrixWorldNeedsUpdate=true
-    const width=state.size.width*gl.getPixelRatio(),height=state.size.height*gl.getPixelRatio()
+    const width=state.size.width*drawnRatio(gl),height=state.size.height*drawnRatio(gl)
     for(const material of materials.materials){
       material.uniforms.night.value=night.value
       material.uniforms.time.value=clock.current
@@ -130,7 +131,7 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     materials.core.uniforms.reveal.value=travel.core
     materials.core.uniforms.glow.value=travel.coreGlow
     materials.core.uniforms.forming.value=reduced?0:travel.forming
-    materials.core.uniforms.pixelRatio.value=gl.getPixelRatio()
+    materials.core.uniforms.pixelRatio.value=drawnRatio(gl)
   },.15)
   return <group ref={root} name="ring-passage" matrixAutoUpdate={false} visible={false}>
     <mesh material={materials.background} renderOrder={8} frustumCulled={false} raycast={()=>{}}><planeGeometry args={[2,2]} /></mesh>

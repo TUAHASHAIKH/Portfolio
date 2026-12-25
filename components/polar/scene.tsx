@@ -14,6 +14,7 @@ import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
 import { makeIceBatch } from './ice-batch'
 import { compileForTarget } from './shader-preparation'
 import { PostPipeline } from './post-pipeline'
+import { adaptResolution, drawnRatio, frameBudget, gpuDeadline, recordGpu, resolution } from './resolution'
 import { readyJourneyTarget } from './scene-readiness'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
@@ -372,7 +373,7 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     ray.ray.intersectPlane(plane, target)
     if(reduced)cursor.copy(target)
     else cursor.lerp(target, 1 - Math.exp(-pointerResponse * delta))
-    const dpr = gl.getPixelRatio()
+    const dpr = drawnRatio(gl)
     if (!reduced) windTime.current += delta
     for (const material of Object.values(surfaces)) {
       material.uniforms.resolution?.value.set(size.width * dpr, size.height * dpr)
@@ -385,9 +386,9 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   // last. In between, leave out the rows that the risen curtain will replace.
   const clipCovered = (renderer: THREE.WebGLRenderer) => {
     const target = renderer.getRenderTarget(), { height, box } = covered.current
-    const rows = target ? Math.floor(target.height * height) - 1 : 0
+    const rows = target ? Math.floor(target.viewport.w * height) - 1 : 0
     if (!target || rows <= 0) return
-    renderer.state.scissor(box.set(0, rows, target.width, target.height - rows))
+    renderer.state.scissor(box.set(0, rows, target.viewport.z, target.viewport.w - rows))
     renderer.state.setScissorTest(true)
   }
   return <>
@@ -478,7 +479,7 @@ export default function App3D({ onReady, onLoading, reducedMotion, journey }: { 
   return <Canvas key={recovery} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'}>
     <color attach="background" args={['#a0a5b1']} />
     <ContextRecovery recover={recover} />
-    <FrameBudget reduced={reducedMotion} maximum={recovery ? 1 : 1.5} />
+    <FrameBudget reduced={reducedMotion} />
     <FrameActivity reduced={reducedMotion} />
     <SkyMotion journey={journey} reduced={reducedMotion} />
     <ThemeLighting reduced={reducedMotion} />
@@ -497,25 +498,34 @@ function ContextRecovery({ recover }: { recover: () => void }) {
   return null
 }
 
-function FrameBudget({ reduced, maximum }: { reduced: boolean; maximum: number }) {
-  const { gl, setDpr } = useThree()
-  const budget = useRef({ elapsed: 0, frames: 0, fast: 0 })
+// Draw as many pixels as this device can sustain. resolution.ts makes the decisions.
+function FrameBudget({ reduced }: { reduced: boolean }) {
+  const { gl } = useThree()
+  const budget = useMemo(frameBudget, [])
+  const began = useRef(0)
+  useEffect(() => () => { resolution.scale = 1 }, [])
   useFrame((_, delta) => {
-    if (reduced || document.hidden) return
-    const sample = budget.current
-    // Exclude asset stalls and resumed tabs; measure sustained GPU pressure.
-    if (delta > .1) { sample.elapsed = 0; sample.frames = 0; sample.fast = 0; return }
-    sample.elapsed += delta; sample.frames++
-    if (sample.elapsed < 1.5) return
-    const average = sample.elapsed / sample.frames
-    const current = gl.getPixelRatio(), cap = Math.min(devicePixelRatio,maximum)
-    if (average > .022 && current > 1) { setDpr(Math.max(1,current-.25)); sample.fast = 0 }
-    else if (average < .018) {
-      sample.fast += sample.elapsed
-      if (sample.fast > 8 && current < cap) { setDpr(Math.min(cap,current+.25)); sample.fast = 0 }
-    } else sample.fast = 0
-    sample.elapsed = 0; sample.frames = 0
+    began.current = performance.now()
+    const loaded = gl.domElement.closest<HTMLElement>('#app')?.dataset.ringsReady === 'true'
+    const scale = reduced ? 1 : adaptResolution(budget, delta, Math.max(.6, .75 / gl.getPixelRatio()), loaded)
+    if (scale === resolution.scale) return
+    resolution.scale = scale
+    gl.domElement.dataset.scale = scale.toFixed(3)
   }, -3)
+  useFrame(() => {
+    const deadline = reduced ? 0 : gpuDeadline(budget)
+    if (!deadline) return
+    const context = gl.getContext() as WebGL2RenderingContext, spent = performance.now() - began.current
+    // The script alone used the whole frame, so its lateness is not the GPU's.
+    if (spent >= deadline) { recordGpu(budget, budget.late > 0); return }
+    const drawn = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    if (!drawn) return
+    context.flush()
+    setTimeout(() => {
+      recordGpu(budget, context.getSyncParameter(drawn, context.SYNC_STATUS) === context.SIGNALED)
+      context.deleteSync(drawn)
+    }, deadline - spent)
+  }, 2)
   return null
 }
 

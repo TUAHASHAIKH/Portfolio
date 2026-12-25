@@ -5,6 +5,7 @@ import { useEffect, useMemo, type RefObject } from 'react'
 import * as THREE from 'three'
 import type { PolarAssets } from './assets'
 import { landingPose } from './landing-motion'
+import { drawnRatio } from './resolution'
 
 export function Assembly({ assets, time }: { assets: PolarAssets; time: RefObject<number> }) {
   const materials = useMemo(() => {
@@ -48,7 +49,7 @@ export function Assembly({ assets, time }: { assets: PolarAssets; time: RefObjec
     materials.cage.uniforms.time.value = t
     materials.particles.uniforms.progress.value = pose.numbersReveal
     materials.particles.uniforms.alpha.value = pose.numbersAlpha
-    materials.particles.uniforms.height.value = size.height * gl.getPixelRatio()
+    materials.particles.uniforms.height.value = size.height * drawnRatio(gl)
   })
   return <group name="assembly-introduction">
     {/* These Draco assets store pairs of line endpoints, not triangle faces. */}

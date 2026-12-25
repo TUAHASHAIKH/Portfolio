@@ -16,6 +16,7 @@ import { CrystalAnnotations } from './crystal-annotations'
 import { detailPose } from './detail-motion'
 import { portfolioAudio } from './audio-engine'
 import { compileForTarget } from './shader-preparation'
+import { drawnRatio } from './resolution'
 
 // Copy one capture, depth included, into another of the same size and format.
 function copyCapture(renderer: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget) {
@@ -299,7 +300,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     materials.background.uniforms.alpha.value = travel.mist
     materials.background.uniforms.time.value = time.current
     materials.background.uniforms.aspect.value = size.width/size.height
-    materials.background.uniforms.resolution.value.set(size.width*gl.getPixelRatio(),size.height*gl.getPixelRatio())
+    materials.background.uniforms.resolution.value.set(size.width*drawnRatio(gl),size.height*drawnRatio(gl))
     materials.background.uniforms.scroll.value = p
   }, .1)
   return <group ref={rig} name="portfolio-crystals">
