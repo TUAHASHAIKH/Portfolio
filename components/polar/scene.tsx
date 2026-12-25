@@ -8,15 +8,11 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { loadPolarAssets, type PolarAssets } from './assets'
 import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
 import { makeIceBatch } from './ice-batch'
-import { compileForTarget, passGeometry } from './shader-preparation'
+import { compileForTarget } from './shader-preparation'
+import { PostPipeline } from './post-pipeline'
 import { readyJourneyTarget } from './scene-readiness'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
@@ -73,149 +69,57 @@ function PostProcessing({ assets, journey, reduced, prepared, onReady }: { asset
     }
   }, [])
   useEffect(() => { if (reduced) glitch.current.started = -Infinity }, [reduced])
-  const pipeline = useMemo(() => {
-    const composer = new EffectComposer(gl)
-    const render = new RenderPass(scene, camera)
-    const grade = new ShaderPass({
-      uniforms: { night, tDiffuse: { value: null }, grade: { value: assets.grade }, crystalGrade: { value: assets.grade }, crystalMix: { value: 0 }, ringMix: { value: 0 } },
-      vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `
-        uniform sampler2D tDiffuse;
-        uniform highp sampler3D grade;
-        uniform highp sampler3D crystalGrade;
-        uniform float night;
-        uniform float crystalMix;
-        uniform float ringMix;
-        varying vec2 vUv;
-        vec3 lookup(vec3 point){return mix(texture(grade,(point+.5)/32.).rgb,texture(crystalGrade,(point+.5)/32.).rgb,crystalMix);}
-        vec3 interpolateGrade(vec3 color){
-          vec3 point=clamp(color,0.,1.)*31.;
-          vec3 base=floor(point), weights=fract(point);
-          mat3 axes=mat3(1.);
-          float temporary;vec3 axis;
-          if(weights.x<weights.y){temporary=weights.x;weights.x=weights.y;weights.y=temporary;axis=axes[0];axes[0]=axes[1];axes[1]=axis;}
-          if(weights.y<weights.z){temporary=weights.y;weights.y=weights.z;weights.z=temporary;axis=axes[1];axes[1]=axes[2];axes[2]=axis;}
-          if(weights.x<weights.y){temporary=weights.x;weights.x=weights.y;weights.y=temporary;axis=axes[0];axes[0]=axes[1];axes[1]=axis;}
-          return lookup(base)*(1.-weights.x)+lookup(base+axes[0])*(weights.x-weights.y)+lookup(base+axes[0]+axes[1])*(weights.y-weights.z)+lookup(base+1.)*weights.z;
-        }
-        void main(){
-          vec3 original = texture2D(tDiffuse,vUv).rgb;
-          vec3 color = clamp(original,0.,1.);
-          color = mix(color*12.92,1.055*pow(color,vec3(1./2.4))-.055,step(vec3(.0031308),color));
-          color = interpolateGrade(color);
-          color = mix(color/12.92,pow((color+.055)/1.055,vec3(2.4)),step(vec3(.04045),color));
-          // Bound ring highlights before bloom, as the reference LUT does,
-          // while preserving the established grey ring palette.
-          gl_FragColor=vec4(mix(mix(color,clamp(original,0.,1.),ringMix),original,night),1.);
-        }
-      `,
-    })
-    // Grade in display space, bloom in linear light, then convert once for the screen.
-    const bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), .14, .55, .9)
-    const distortion = new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, amount: { value: 0 }, curtain: { value: 0 }, blocks: { value: assets.wind }, glitch: { value: 0 }, glitchSeed: { value: 0 } },
-      vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `uniform sampler2D tDiffuse;uniform sampler2D blocks;uniform float amount;uniform float curtain;uniform float glitch;uniform float glitchSeed;varying vec2 vUv;
-        float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-        void main(){vec2 uv=vUv, direction=uv-vec2(.5,.49);
-          float intensity=amount*(curtain>0.?1.-smoothstep(.03,.45,abs(uv.y-curtain)):1.);
-          float tile=hash(floor(uv*vec2(140.,85.)));
-          uv+=direction*tile*intensity*.018;
-          float block=texture2D(blocks,vUv*vec2(.55,2.2)+vec2(glitchSeed,glitchSeed*.37)).g;
-          float tear=(block*2.-1.)*step(.55,block)*glitch;
-          uv.x+=tear*.009;
-          vec3 color=vec3(0.);
-          for(int i=0;i<8;i++){vec2 sampleUv=uv-direction*float(i)*intensity*.008;
-            vec2 split=direction*intensity*.008+vec2(tear*.0012,0.);
-            color+=vec3(texture2D(tDiffuse,sampleUv+split).r,texture2D(tDiffuse,sampleUv).g,texture2D(tDiffuse,sampleUv-split).b)/8.;}
-          color=mix(color,vec3(.36,.39,.46),intensity*.14);
-          gl_FragColor=vec4(color,1.);}`,
-    })
-    const frost = new ShaderPass({
-      uniforms:{tDiffuse:{value:null},blue:{value:assets.wind},squares:{value:assets.wind},amount:{value:0},time:{value:0},opacity:{value:0},resolution:{value:new THREE.Vector2()}},
-      vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader:`uniform sampler2D tDiffuse;uniform sampler2D blue;uniform sampler2D squares;uniform float amount;uniform float time;uniform float opacity;uniform vec2 resolution;varying vec2 vUv;
-        void main(){vec2 p=vUv-.5;p.x*=resolution.x/resolution.y;
-          float grain=texture2D(blue,gl_FragCoord.xy/128.+fract(time*.13)).r;float angle=(grain-.5)*.3*amount;
-          p=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*p;
-          p.x/=resolution.x/resolution.y;vec2 uv=p+.5;
-          float tile=texture2D(squares,vUv*2.+floor(time*.7)*.13).g;uv+=(tile-.5)*amount*.014;
-          vec2 split=(uv-.5)*amount*.006;
-          vec3 color=vec3(texture2D(tDiffuse,uv+split).r,texture2D(tDiffuse,uv).g,texture2D(tDiffuse,uv-split).b);
-          float glare=pow(vUv.x*vUv.y,2.)*(sin(vUv.x*3.+vUv.y*2.+time*.2)*.4+.4);
-          color+=vec3(.8,.9,1.)*glare*grain*.35*opacity;
-          color+=(grain-.5)*.006*opacity;gl_FragColor=vec4(color,1.);}`,
-    })
-    const output = new OutputPass()
-    composer.addPass(render); composer.addPass(grade); composer.addPass(bloom); composer.addPass(distortion); composer.addPass(frost); composer.addPass(output)
-    return { composer, render, grade, bloom, distortion, frost, output, prepared: false }
-  }, [gl, scene, camera, assets.grade])
+  const pipeline = useMemo(() => ({ passes: new PostPipeline(assets.grade, assets.wind), time: 0, prepared: false }), [gl, scene, camera, assets.grade, assets.wind])
   const pipelineLifetime=useMemo(()=>({users:0,preparation:Promise.resolve()}),[pipeline])
   useEffect(() => {
-    pipeline.composer.setPixelRatio(dpr)
-    pipeline.composer.setSize(size.width,size.height)
+    pipeline.passes.setSize(Math.floor(size.width * dpr), Math.floor(size.height * dpr))
   }, [pipeline,size.width,size.height,dpr])
   useEffect(() => {
     // Prepare the full pass chain, including bloom's five blur variants, before
     // linking any of it in a visible frame or under the first wheel gesture.
-    const warmScene = new THREE.Scene()
-    const geometry = passGeometry()
-    const target = new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
-    const camera = new THREE.OrthographicCamera(-1,1,1,-1,0,1)
     let cancelled = false
-    for (const material of [pipeline.grade.material,pipeline.distortion.material,pipeline.frost.material,pipeline.bloom.materialHighPassFilter,...pipeline.bloom.separableBlurMaterials,pipeline.bloom.compositeMaterial,pipeline.bloom.blendMaterial]) {
-      warmScene.add(new THREE.Mesh(geometry,material))
-    }
-    pipelineLifetime.preparation=compileForTarget(gl, warmScene, camera, target).then(() => {
+    pipelineLifetime.preparation=pipeline.passes.prepare(gl).then(() => {
       if (cancelled) return
       pipeline.prepared = true
       invalidate(3)
     })
       .catch(error => { if (!cancelled) { console.error('Transition shader preparation:', error); pipeline.prepared = true; invalidate(3) } })
-      .finally(() => target.dispose())
-    return () => { cancelled = true; geometry.dispose(); target.dispose() }
+    return () => { cancelled = true }
   }, [gl, pipeline,pipelineLifetime,invalidate])
   useEffect(() => {
     pipelineLifetime.users++
     return()=>{pipelineLifetime.users--;void pipelineLifetime.preparation.then(()=>{
       if(pipelineLifetime.users!==0)return
-      pipeline.render.dispose();pipeline.grade.dispose();pipeline.bloom.dispose();pipeline.distortion.dispose();pipeline.frost.dispose();pipeline.output.dispose();pipeline.composer.dispose()
+      pipeline.passes.dispose()
     })}
   }, [pipeline,pipelineLifetime])
   useFrame((_, delta) => {
     if (!prepared.current || !pipeline.prepared) return
     const p = journey.current.value
-    // At full night this pass is exactly the identity. Keep it for the
-    // transition, then avoid a full-resolution copy and eight 3D LUT reads.
-    pipeline.grade.enabled = night.value < 1
-    pipeline.grade.uniforms.night.value = night.value
-    pipeline.grade.uniforms.crystalGrade.value = scene.userData.crystalGrade || assets.grade
-    pipeline.grade.uniforms.crystalMix.value = ease(range(p, .4, .9))*(1-ease(range(p,8.6,9.8)))
     const rings = Number(scene.userData.ringOpacity || 0)
     const ringTone=rings*(1-ease(range(p,8.6,9.6)))
-    pipeline.grade.uniforms.ringMix.value = ringTone
-    // Keep the distant grains distinct. Broad, low-threshold bloom turns the
-    // whole forming sculpture into a light source during the ring approach.
-    pipeline.bloom.strength = THREE.MathUtils.lerp(.14,.18,ringTone)
-    pipeline.bloom.threshold = .9
-    pipeline.bloom.radius = .55
-    pipeline.frost.enabled = rings > .001
-    pipeline.frost.uniforms.amount.value = reduced ? 0 : Number(scene.userData.ringProximity || 0)
-    pipeline.frost.uniforms.opacity.value = rings
-    pipeline.frost.uniforms.blue.value = scene.userData.ringBlue || assets.wind
-    pipeline.frost.uniforms.squares.value = scene.userData.ringScroll || assets.wind
-    if(!reduced)pipeline.frost.uniforms.time.value += Math.min(delta,.1)
-    pipeline.frost.uniforms.resolution.value.set(size.width,size.height)
-    const strength = journeyView(p).distortion
+    if(!reduced)pipeline.time += Math.min(delta,.1)
     const elapsed = performance.now() / 1000 - glitch.current.started
     const glitchAmount = reduced ? 0 : glitchEnvelope(elapsed,glitch.current.duration)
-    pipeline.distortion.uniforms.glitch.value = glitchAmount
-    pipeline.distortion.uniforms.glitchSeed.value = glitchAmount > 0 ? glitch.current.seed + Math.floor(elapsed / glitch.current.duration * 3) * .17 : 0
-    pipeline.distortion.uniforms.blocks.value = scene.userData.ringScroll || assets.wind
-    pipeline.distortion.uniforms.amount.value = reduced ? 0 : strength
-    pipeline.distortion.uniforms.curtain.value = returnProgress(p)
-    pipeline.distortion.enabled = !reduced && (strength > .001 || glitchAmount > .001)
-    pipeline.composer.render(delta)
+    pipeline.passes.render(gl, scene, camera, {
+      crystalGrade: scene.userData.crystalGrade || assets.grade,
+      crystalMix: ease(range(p, .4, .9))*(1-ease(range(p,8.6,9.8))),
+      ringMix: ringTone,
+      // Keep the distant grains distinct. Broad, low-threshold bloom turns the
+      // whole forming sculpture into a light source during the ring approach.
+      bloom: THREE.MathUtils.lerp(.14,.18,ringTone),
+      distortion: reduced ? 0 : journeyView(p).distortion,
+      curtain: returnProgress(p),
+      glitch: glitchAmount,
+      glitchSeed: glitchAmount > 0 ? glitch.current.seed + Math.floor(elapsed / glitch.current.duration * 3) * .17 : 0,
+      blocks: scene.userData.ringScroll || assets.wind,
+      frost: rings,
+      frostAmount: reduced ? 0 : Number(scene.userData.ringProximity || 0),
+      blue: scene.userData.ringBlue || assets.wind,
+      squares: scene.userData.ringScroll || assets.wind,
+      time: pipeline.time,
+      aspect: size.width / size.height,
+    })
     if (!painted.current) {
       painted.current = true
       gl.domElement.closest('#app')?.setAttribute('data-hero-ready', 'true')
