@@ -74,8 +74,8 @@ function PostProcessing({ assets, journey, reduced, prepared, onReady }: { asset
   const pipeline = useMemo(() => ({ passes: new PostPipeline(assets.grade, assets.wind), time: 0, prepared: false }), [gl, scene, camera, assets.grade, assets.wind])
   const pipelineLifetime=useMemo(()=>({users:0,preparation:Promise.resolve()}),[pipeline])
   useEffect(() => {
-    pipeline.passes.setSize(Math.floor(size.width * dpr), Math.floor(size.height * dpr))
-  }, [pipeline,size.width,size.height,dpr])
+    pipeline.passes.setSize(gl, Math.floor(size.width * dpr), Math.floor(size.height * dpr))
+  }, [gl,pipeline,size.width,size.height,dpr])
   useEffect(() => {
     // Prepare the full pass chain, including bloom's five blur variants, before
     // linking any of it in a visible frame or under the first wheel gesture.

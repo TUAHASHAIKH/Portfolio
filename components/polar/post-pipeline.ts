@@ -222,7 +222,7 @@ export class PostPipeline {
       .map(flags => material(this.present, presentShader, Object.fromEntries(flags.map(flag => [flag, '']))))
   }
 
-  setSize(width: number, height: number) {
+  setSize(renderer: THREE.WebGLRenderer, width: number, height: number) {
     this.image.setSize(width, height)
     this.developed.setSize(width, height)
     let x = Math.round(width / 2), y = Math.round(height / 2)
@@ -233,6 +233,8 @@ export class PostPipeline {
       x = Math.max(1, Math.round(x / 2)); y = Math.max(1, Math.round(y / 2))
     }
     this.cover(this.scale)
+    // Only some frames use this one. Create it now rather than on the first of them.
+    renderer.initRenderTarget(this.developed)
   }
 
   // Resizing a target resets its viewport, so this follows every setSize too.

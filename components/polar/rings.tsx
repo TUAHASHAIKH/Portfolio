@@ -59,6 +59,8 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     // Upload every ring, floor and particle shader before entering the passage.
     materialLifetime.preparation=Promise.all([compileForTarget(gl,warmScene,warmCamera,target),simulationReady.promise]).then(()=>{
       if(cancelled)return
+      // The final image pass, not this scene, reads these two (see post-pipeline.ts).
+      gl.initTexture(assets.blue);gl.initTexture(assets.scroll)
       const previous=gl.getRenderTarget()
       try{gl.setRenderTarget(target);gl.render(warmScene,warmCamera)}
       finally{gl.setRenderTarget(previous);target.dispose()}
