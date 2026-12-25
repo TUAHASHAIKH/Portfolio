@@ -47,6 +47,9 @@ html{--brand-top:6.7dvh;--brand-left:3.4vw;--brand-width:clamp(155px,10.8vw,244p
 /* The interface arrives after the assembly scan, with the reference's delayed reveal. */
 .identity,.intro,.bottom-bar{transition:opacity 1.1s ease,transform 1.1s cubic-bezier(.2,.7,.2,1)}
 #app[data-introduced=false] .identity,#app[data-introduced=false] .intro,#app[data-introduced=false] .bottom-bar{opacity:0;transform:translateY(8px);pointer-events:none;visibility:hidden}
+/* Drawn once above the loading screen, too faint to change a pixel. What the browser
+   prepares for this text and its reveal then no longer holds up the entrance. */
+#app[data-loading]:not([data-introduced=true]) .identity,#app[data-loading]:not([data-introduced=true]) .intro,#app[data-loading]:not([data-introduced=true]) .bottom-bar{opacity:.002;visibility:visible;z-index:21}
 
 /* Native scrolling drives the pinned journey through skills and projects. */
 html{scrollbar-width:none;scroll-behavior:auto;overscroll-behavior-y:none}html::-webkit-scrollbar{display:none}

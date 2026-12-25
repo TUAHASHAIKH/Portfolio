@@ -33,10 +33,13 @@ export function GlitchEffects() {
       animation.onfinish = () => { animation.cancel(); if (animations.get(element) === animation) animations.delete(element) }
     }
     const reveal = (selector: string) => document.querySelectorAll(selector).forEach((element, index) => glitch(element, true, index * 70))
+    const entrance = '.identity .role,.identity .specialties,.intro p,.bottom-bar .sound-toggle'
+    // Rehearse behind the loading screen (see globals.css).
+    if (app.hasAttribute('data-loading')) reveal(entrance)
     const update = () => {
       const ready = app.getAttribute('data-introduced') === 'true'
       if (ready && !introduced) {
-        reveal('.identity .role,.identity .specialties,.intro p,.bottom-bar .sound-toggle')
+        reveal(entrance)
         portfolioAudio.cue('logo'); portfolioAudio.cue('manifesto')
       }
       introduced = ready

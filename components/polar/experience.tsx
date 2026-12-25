@@ -207,7 +207,7 @@ export function PolarExperience() {
     return () => preference.removeEventListener('change', sync)
   }, [])
 
-  return <div className="journey-track"><main id="app">
+  return <div className="journey-track"><main id="app" data-loading={ready ? undefined : true}>
     <GlitchEffects />
     <div id="webgl" aria-hidden="true">
       {supported === false ? <Fallback /> : supported && <SceneBoundary onFailure={() => setReady(true)}><App3D onReady={() => setReady(true)} onLoading={() => setReady(false)} reducedMotion={reducedMotion} journey={journey} /></SceneBoundary>}
