@@ -23,7 +23,7 @@ import { ringJourney } from './ring-journey'
 import { advanceJourney, forwardAtBoundary, reverseAtBoundary } from './journey-motion'
 import { portfolioAudio } from './audio-engine'
 import { glitchEnvelope } from './glitch-motion'
-import { ease, range, curtainCovers, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
+import { ease, range, curtainHeight, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
 
 type Motion = { fast: number; slow: number }
 const Crystal = lazy(() => import('./crystal').then(module => ({ default: module.Crystal })))
@@ -201,6 +201,7 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   const prepared = useRef(false)
   const pointer = useMemo(() => new THREE.Vector2(), [])
   const landscape = useRef<THREE.Group>(null)
+  const covered = useRef({ height: 0, box: new THREE.Vector4() })
   const lift = useMemo(()=>({ value: 0 }),[])
   const rayPointer = useMemo(()=>new THREE.Vector2(),[])
   const retreat = useMemo(() => new THREE.Vector3(), [])
@@ -329,7 +330,8 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     const p = journey.current.value
     lift.value=reduced?0:landscapeTravel(p)
     if (landscape.current) {
-      landscape.current.visible = p > 8.6 || assembling || !curtainCovers(journeyView(p).mist) || gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') !== 'true'
+      covered.current.height = gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') === 'true' ? curtainHeight(journeyView(p).mist) : 0
+      landscape.current.visible = p > 8.6 || assembling || covered.current.height < 1
       landscape.current.position.y = 0
     }
     const distance = mobile ? 1.65 : 1
@@ -379,9 +381,18 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     surfaces.ground.uniforms.cursor.value.copy(cursor)
     surfaces.ground.uniforms.groundLight.value = reduced?.1:THREE.MathUtils.damp(surfaces.ground.uniforms.groundLight.value, engaged.current ? .8 : .1, 1.4, delta)
   },-1)
+  // The sky is the landscape's first draw and the crystal backdrop follows its
+  // last. In between, leave out the rows that the risen curtain will replace.
+  const clipCovered = (renderer: THREE.WebGLRenderer) => {
+    const target = renderer.getRenderTarget(), { height, box } = covered.current
+    const rows = target ? Math.floor(target.height * height) - 1 : 0
+    if (!target || rows <= 0) return
+    renderer.state.scissor(box.set(0, rows, target.width, target.height - rows))
+    renderer.state.setScissorTest(true)
+  }
   return <>
     <group ref={landscape} name="polar-landscape">
-    <mesh name="landscape-sky" material={surfaces.sky} renderOrder={-10}><sphereGeometry args={[700, 12, 12]} /></mesh>
+    <mesh name="landscape-sky" material={surfaces.sky} renderOrder={-10} onBeforeRender={clipCovered}><sphereGeometry args={[700, 12, 12]} /></mesh>
     <mesh name="continuous-snow-bed" material={surfaces.snowBed} position={[0,-2.5,0]} rotation={[-Math.PI/2,0,0]} renderOrder={-5}><planeGeometry args={[1200,1200]} /></mesh>
     {mountains.map((item, index) => <mesh key={`mountain-${index}`} geometry={assets.mountain} material={surfaces.mountain} position={tuple(item.position)} scale={tuple(item.scale)} rotation={tuple(item.rotation.map(radians))} renderOrder={0} />)}
     {terrain.map((item, index) => <mesh key={`terrain-${index}`} geometry={assets.ground} material={surfaces.terrain} position={tuple(item.position)} scale={tuple(item.scale)} rotation={tuple(item.rotation.map(radians))} renderOrder={1} />)}

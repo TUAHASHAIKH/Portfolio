@@ -58,8 +58,9 @@ export function crystalJourney(value: number) {
 }
 
 // The crystal backdrop's shader raises an opaque curtain from the bottom edge.
-// Once its top passes the screen, nothing behind it can contribute a pixel.
-export const curtainCovers = (mist: number) => mist*1.6-.7 >= .6
+// This is the height it covers, from 0 to 1: nothing behind that part of the
+// screen can contribute a pixel.
+export const curtainHeight = (mist: number) => clamp((mist*1.6-.6)/.7)
 
 // One trajectory: the retreat keeps moving while the curtain and shard rise.
 export function journeyView(value: number) {

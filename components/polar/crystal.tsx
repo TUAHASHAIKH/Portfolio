@@ -27,6 +27,15 @@ function copyCapture(renderer: THREE.WebGLRenderer, from: THREE.WebGLRenderTarge
   renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
 }
 
+// The landscape is clipped to what the curtain leaves visible (see scene.tsx).
+// Whichever crystal surface comes first draws on the whole image again.
+function unclip(renderer: THREE.WebGLRenderer) {
+  const target = renderer.getRenderTarget()
+  if (!target) return
+  renderer.state.scissor(target.scissor)
+  renderer.state.setScissorTest(target.scissorTest)
+}
+
 function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAssets; noise: THREE.Texture; journey: RefObject<Journey>; reduced: boolean }) {
   const rig = useRef<THREE.Group>(null), crystals = useRef<THREE.Group>(null), backdrop = useRef<THREE.Mesh>(null)
   const shards = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Group>()), [])
@@ -294,10 +303,10 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     materials.background.uniforms.scroll.value = p
   }, .1)
   return <group ref={rig} name="portfolio-crystals">
-    <mesh ref={backdrop} position={[0,0,-4]} material={materials.background} renderOrder={7}><planeGeometry args={[40,30]} /></mesh>
+    <mesh ref={backdrop} position={[0,0,-4]} material={materials.background} renderOrder={7} onBeforeRender={unclip}><planeGeometry args={[40,30]} /></mesh>
     <group ref={crystals}>
     {surfaces.map((surface,index)=><group key={CRYSTAL_KINDS[index]} ref={shards[index]} name={`${CRYSTAL_KINDS[index]}-crystal`} onPointerMove={event=>move(index,event)} onPointerOut={()=>leave(index)} onClick={event=>explore(index,event)}>
-      <mesh ref={iceMeshes[index]} geometry={surface.geometry} renderOrder={12}>
+      <mesh ref={iceMeshes[index]} geometry={surface.geometry} renderOrder={12} onBeforeRender={unclip}>
         <MeshTransmissionMaterial transparent ref={material => prepareIce(material as unknown as THREE.MeshPhysicalMaterial,index)} resolution={1} buffer={buffer.texture} samples={8} color="#e0e8ef" roughness={.65} roughnessMap={surface.roughness} normalMap={surface.normal} normalScale={new THREE.Vector2(1,1)} envMap={assets.environment} envMapIntensity={.91} envMapRotation={new THREE.Euler(0,Math.PI,0)} ior={1.18} reflectivity={.3} thickness={2} transmission={1} chromaticAberration={.1} anisotropicBlur={0} temporalDistortion={0} />
       </mesh>
       <mesh ref={rearMeshes[index]} visible={false} geometry={surface.geometry} renderOrder={12} raycast={()=>{}}>
