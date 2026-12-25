@@ -57,7 +57,9 @@ html{scrollbar-width:none;scroll-behavior:auto;overscroll-behavior-y:none}html::
 .crystal-readout{--skills-opacity:0;--projects-opacity:0;--about-opacity:0;contain:layout style}
 .crystal-atmosphere{--crystal-opacity:0}
 #ice-measurements{contain:layout style}
-.identity .role,.identity .specialties,.intro{opacity:var(--hero-opacity)}
+/* Fade the lines, not their container: its entrance transition would start again
+   in every scrolled frame and leave the paragraph a second behind the rest. */
+.identity .role,.identity .specialties,.intro p{opacity:var(--hero-opacity)}
 #app[data-stage=crystal] .intro{visibility:hidden;pointer-events:none}
 .crystal-readout{position:absolute;inset:0;z-index:3;pointer-events:none;opacity:var(--skills-opacity);color:#f5f7fb;text-shadow:0 0 2px #ffffff65}
 .crystal-readout[data-crystal=projects]{opacity:var(--projects-opacity)}
