@@ -1,5 +1,8 @@
 // Extract the zero isosurface of the reference's signed-distance volume away
 // from the render thread. Positions and normals stay on the GPU afterwards.
+// The passage cannot open before this is done, so nothing here is worked out
+// twice or thrown away: that would keep a quick visitor on a phone waiting.
+const { abs, cos, floor, imul, max, min, sign, sin, sqrt, PI } = Math
 
 // Squared Euclidean distance to the closest filled pixel, in linear time per
 // row/column. Using an actual distance field preserves holes and disconnected
@@ -22,7 +25,8 @@ function distanceTransform(mask, filled) {
     k=0
     for(let q=0;q<width;q++){
       while(edges[k+1]<q)k++
-      result[q]=(q-sites[k])**2+input[sites[k]]
+      const away=q-sites[k]
+      result[q]=away*away+input[sites[k]]
     }
   }
   for(let y=0;y<width;y++){
@@ -41,78 +45,97 @@ function socialVolume(mask) {
   const toInside=distanceTransform(mask,true),toOutside=distanceTransform(mask,false)
   const planar=new Float32Array(256*256)
   for(let i=0;i<planar.length;i++){
-    const distance=Math.sqrt(toInside[i])-Math.sqrt(toOutside[i])
-    planar[i]=(distance-Math.sign(distance)*.5)*.43/256
+    const distance=sqrt(toInside[i])-sqrt(toOutside[i])
+    planar[i]=(distance-sign(distance)*.5)*.43/256
   }
   const sample=(x,y)=>{
     const cx=(.5-x/.43)*256-.5,cy=(.5-y/.43)*256-.5
-    const px=Math.max(0,Math.min(255,cx)),py=Math.max(0,Math.min(255,cy))
-    const ix=Math.floor(px),iy=Math.floor(py),jx=Math.min(255,ix+1),jy=Math.min(255,iy+1)
-    const fx=px-ix,fy=py-iy
+    const px=max(0,min(255,cx)),py=max(0,min(255,cy))
+    const ix=floor(px),iy=floor(py),jx=min(255,ix+1),jy=min(255,iy+1)
+    const fx=px-ix,fy=py-iy,ox=cx-px,oy=cy-py
     const top=planar[iy*256+ix]*(1-fx)+planar[iy*256+jx]*fx
     const bottom=planar[jy*256+ix]*(1-fx)+planar[jy*256+jx]*fx
-    return top*(1-fy)+bottom*fy+Math.hypot(cx-px,cy-py)*.43/256
+    return top*(1-fy)+bottom*fy+sqrt(ox*ox+oy*oy)*.43/256
   }
-  const plane=new Float32Array(size*size),distances=new Float32Array(size**3)
+  const layer=size*size,plane=new Float32Array(layer),distances=new Float32Array(size**3)
   for(let y=0;y<size;y++)for(let x=0;x<size;x++)plane[y*size+x]=sample((x+.5)*step-span*.5,(y+.5)*step-span*.5)+rounding
-  for(let z=0;z<size;z++){
-    const depth=Math.abs((z+.5)*step-span*.5)-(halfDepth-rounding)
-    for(let i=0;i<plane.length;i++){
-      const edge=plane[i]
-      distances[z*size*size+i]=Math.hypot(Math.max(edge,0),Math.max(depth,0))+Math.min(Math.max(edge,depth),0)-rounding
+  // An icon is as deep behind its middle as in front of it, so mirror the back.
+  for(let z=0,i=0;z<size/2;z++){
+    const depth=abs((z+.5)*step-span*.5)-(halfDepth-rounding),front=depth>0?depth*depth:0
+    for(let p=0;p<layer;p++,i++){
+      const edge=plane[p],nearest=edge>depth?edge:depth
+      distances[i]=(nearest>0?sqrt((edge>0?edge*edge:0)+front):nearest)-rounding
     }
+    distances.copyWithin((size-1-z)*layer,z*layer,i)
   }
-  const volume=new Uint8Array(size**3*4)
-  const at=(x,y,z)=>distances[(z*size+y)*size+x]
-  const encode=value=>Math.round(Math.max(0,Math.min(1,value))*255)
-  for(let z=0;z<size;z++)for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-    const i=(z*size+y)*size+x
-    const dx=at(Math.min(size-1,x+1),y,z)-at(Math.max(0,x-1),y,z)
-    const dy=at(x,Math.min(size-1,y+1),z)-at(x,Math.max(0,y-1),z)
-    const dz=at(x,y,Math.min(size-1,z+1))-at(x,y,Math.max(0,z-1))
-    const length=Math.hypot(dx,dy,dz)||1
-    volume[i*4]=encode(dx/length*.5+.5);volume[i*4+1]=encode(dy/length*.5+.5);volume[i*4+2]=encode(dz/length*.5+.5)
-    volume[i*4+3]=encode(distances[i]/distanceScale*.5+.5)
+  // Adding a half and dropping the fraction rounds like Math.round here.
+  const volume=new Uint8Array(size**3*4),last=size-1,shade=127.5/distanceScale
+  for(let z=0,i=0,o=0;z<size/2;z++){
+    const back=z>0?-layer:0
+    let m=(last-z)*layer*4
+    for(let y=0;y<size;y++){
+      const up=y>0?-size:0,down=y<last?size:0
+      for(let x=0;x<size;x++,i++,o+=4,m+=4){
+        const dx=distances[x<last?i+1:i]-distances[x>0?i-1:i]
+        const dy=distances[i+down]-distances[i+up]
+        const dz=distances[i+layer]-distances[i+back]
+        const scale=127.5/(sqrt(dx*dx+dy*dy+dz*dz)||1)
+        const value=distances[i]*shade+127.5
+        volume[o]=volume[m]=dx*scale+128;volume[o+1]=volume[m+1]=dy*scale+128
+        volume[o+2]=dz*scale+128;volume[m+2]=-dz*scale+128
+        volume[o+3]=volume[m+3]=(value>255?255:value>0?value:0)+.5
+      }
+    }
   }
   return {volume,volumeSize:size,distanceScale,halfDepth}
 }
 
 self.onmessage = ({ data: { data, size, masks = [] } }) => {
-  const positions = [], normals = []
-  const offset = (x, y, z) => ((z * size + y) * size + x) * 4
+  // Where the surface crosses the grid: a cell, times three, plus the axis it leaves by.
+  const crossings = [], strides = [4, size * 4, size * size * 4]
   for (let z = 1; z < size - 1; z++) for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {
-    const a = offset(x, y, z), start = data[a + 3] - 127.5
+    const cell = (z * size + y) * size + x, start = data[cell * 4 + 3] - 127.5
     for (let axis = 0; axis < 3; axis++) {
-      const step = [axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0]
-      const b = offset(x + step[0], y + step[1], z + step[2]), end = data[b + 3] - 127.5
-      if (start * end > 0 || start === end) continue
-      const blend = start / (start - end)
-      const gradient = [0, 1, 2].map(k => (data[a + k] * (1 - blend) + data[b + k] * blend) / 127.5 - 1)
-      const length = Math.hypot(...gradient) || 1, normal = gradient.map(n => n / length)
-      const reference = Math.abs(normal[1]) < .9 ? [0, 1, 0] : [1, 0, 0]
-      const tangent = [normal[1] * reference[2] - normal[2] * reference[1], normal[2] * reference[0] - normal[0] * reference[2], normal[0] * reference[1] - normal[1] * reference[0]]
-      const tangentLength = Math.hypot(...tangent) || 1
-      for (let k = 0; k < 3; k++) tangent[k] /= tangentLength
-      const bitangent = [normal[1] * tangent[2] - normal[2] * tangent[1], normal[2] * tangent[0] - normal[0] * tangent[2], normal[0] * tangent[1] - normal[1] * tangent[0]]
-      // Dense subpixel grains retain the sculpture's smooth silhouette instead
-      // of enlarging sparse particles into visible squares.
-      for (let sample = 0; sample < 16; sample++) {
-        const random = k => { const v = Math.sin((a + sample * 73 + k * 317) * 12.9898) * 43758.5453; return v - Math.floor(v) }
-        const radius = Math.sqrt(random(0)), angle = random(1) * Math.PI * 2
-        for (let k = 0; k < 3; k++) {
-          const jitter = tangent[k] * radius * Math.cos(angle) + bitangent[k] * radius * Math.sin(angle) + normal[k] * (random(2) - .5) * .05
-          positions.push((([x, y, z][k] + step[k] * blend + jitter) / (size - 1) - .5) * .65 / 1.2)
-          normals.push(normal[k])
-        }
-      }
+      const end = data[cell * 4 + strides[axis] + 3] - 127.5
+      if (start * end <= 0 && start !== end) crossings.push(cell * 3 + axis)
     }
   }
-  // Match the reference budget without concentrating samples in one region.
-  const sourceCount=positions.length/3,count=sourceCount?150000:0
-  const p=new Float32Array(count*3),n=new Float32Array(count*3)
-  for(let i=0;i<count;i++){
-    const source=Math.floor(i*sourceCount/count)*3
-    for(let k=0;k<3;k++){p[i*3+k]=positions[source+k];n[i*3+k]=normals[source+k]}
+  // Dense subpixel grains retain the sculpture's smooth silhouette instead of
+  // enlarging sparse particles into visible squares. Of sixteen for every
+  // crossing, take an even share that matches the reference budget, without
+  // concentrating samples in one region.
+  const GRAINS = 16, sourceCount = crossings.length * GRAINS, count = sourceCount ? 150000 : 0
+  const p = new Float32Array(count * 3), n = new Float32Array(count * 3)
+  const cell = [0, 0, 0], normal = [0, 0, 0], tangent = [0, 0, 0], bitangent = [0, 0, 0]
+  let current = -1, a = 0
+  for (let i = 0; i < count; i++) {
+    const source = floor(i * sourceCount / count), crossing = floor(source / GRAINS), sample = source - crossing * GRAINS
+    if (crossing !== current) {
+      current = crossing
+      const axis = crossings[crossing] % 3, index = (crossings[crossing] - axis) / 3
+      a = index * 4
+      const b = a + strides[axis], start = data[a + 3] - 127.5, end = data[b + 3] - 127.5
+      const blend = start / (start - end)
+      for (let k = 0; k < 3; k++) normal[k] = (data[a + k] * (1 - blend) + data[b + k] * blend) / 127.5 - 1
+      const length = Math.hypot(normal[0], normal[1], normal[2]) || 1
+      for (let k = 0; k < 3; k++) normal[k] /= length
+      const [rx, ry] = abs(normal[1]) < .9 ? [0, 1] : [1, 0]
+      tangent[0] = -normal[2] * ry; tangent[1] = normal[2] * rx; tangent[2] = normal[0] * ry - normal[1] * rx
+      const tangentLength = Math.hypot(tangent[0], tangent[1], tangent[2]) || 1
+      for (let k = 0; k < 3; k++) tangent[k] /= tangentLength
+      bitangent[0] = normal[1] * tangent[2] - normal[2] * tangent[1]
+      bitangent[1] = normal[2] * tangent[0] - normal[0] * tangent[2]
+      bitangent[2] = normal[0] * tangent[1] - normal[1] * tangent[0]
+      cell[0] = index % size; cell[1] = floor(index / size) % size; cell[2] = floor(index / (size * size))
+      cell[axis] += blend
+    }
+    const random = k => { const v = sin((a + sample * 73 + k * 317) * 12.9898) * 43758.5453; return v - floor(v) }
+    const radius = sqrt(random(0)), angle = random(1) * PI * 2, along = cos(angle), aside = sin(angle), depth = random(2) - .5
+    for (let k = 0; k < 3; k++) {
+      const jitter = tangent[k] * radius * along + bitangent[k] * radius * aside + normal[k] * depth * .05
+      p[i * 3 + k] = ((cell[k] + jitter) / (size - 1) - .5) * .65 / 1.2
+      n[i * 3 + k] = normal[k]
+    }
   }
   const social = masks.map(mask => {
     const field=socialVolume(mask)
@@ -125,10 +148,10 @@ self.onmessage = ({ data: { data, size, masks = [] } }) => {
     }
     const positions=new Float32Array(p.length),normals=new Float32Array(n.length)
     let seed=789123
-    const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+    const random=()=>{seed=(imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
     for(let i=0;i<positions.length;i+=3){
       const side=random()<.28,list=side?border:inside
-      const pixel=list[Math.floor(random()*list.length)],x=pixel%width,y=Math.floor(pixel/width)
+      const pixel=list[floor(random()*list.length)],x=pixel%width,y=floor(pixel/width)
       const sign=random()<.5?-1:1
       positions[i]=(.5-(x+random())/width)*.43
       positions[i+1]=(.5-(y+random())/width)*.43
