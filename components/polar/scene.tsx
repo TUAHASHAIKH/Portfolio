@@ -37,8 +37,9 @@ const pointerEvents: typeof events = store => {
 }
 
 type Motion = { fast: number; slow: number }
-const Crystal = lazy(() => import('./crystal').then(module => ({ default: module.Crystal })))
-const Rings = lazy(() => import('./rings').then(module => ({ default: module.Rings })))
+const crystalCode = () => import('./crystal').then(module => ({ default: module.Crystal }))
+const ringCode = () => import('./rings').then(module => ({ default: module.Rings }))
+const Crystal = lazy(crystalCode), Rings = lazy(ringCode)
 const radians = (degrees: number) => degrees * Math.PI / 180
 // Convert the reference's 60 Hz interpolation coefficients into per-second rates.
 const pointerResponse = -60 * Math.log(1 - .05)
@@ -441,30 +442,26 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   </>
 }
 
+// The later sections download one after the other as soon as the landscape has, since
+// scrolling cannot enter them before they are in. Workers unpack them out of the way.
+// What the page and the graphics chip have to do for a section waits until the one
+// before it is ready, so that the landscape appears as early and moves as smoothly.
 function JourneySections(props: { noise: THREE.Texture; journey: React.RefObject<Journey>; reduced: boolean }) {
-  const [crystals, setCrystals] = useState(false)
-  const [rings, setRings] = useState(false)
+  const [landscapeReady, setLandscapeReady] = useState(false)
+  const [crystalsLoaded, setCrystalsLoaded] = useState(false)
+  const [crystalsReady, setCrystalsReady] = useState(false)
   useEffect(() => {
-    // Warm the next scene during the long wireframe entrance. Its lighting is
-    // already filtered, so preparing it no longer triggers a synchronous PMREM.
-    let crystalTimer: ReturnType<typeof setTimeout>, ringTimer: ReturnType<typeof setTimeout>
-    const prepareRings = () => { ringTimer = setTimeout(() => setRings(true),1800) }
-    const start = () => {
-      crystalTimer = setTimeout(() => setCrystals(true),250)
-    }
-    window.addEventListener('portfolio:crystal-ready',prepareRings,{once:true})
-    window.addEventListener('portfolio:scene-ready',start,{once:true})
-    if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') start()
-    return () => { window.removeEventListener('portfolio:scene-ready',start); window.removeEventListener('portfolio:crystal-ready',prepareRings); clearTimeout(crystalTimer); clearTimeout(ringTimer) }
+    const landscape = () => setLandscapeReady(true), crystals = () => setCrystalsReady(true)
+    window.addEventListener('portfolio:scene-ready',landscape,{once:true})
+    window.addEventListener('portfolio:crystal-ready',crystals,{once:true})
+    if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') landscape()
+    // Starting their code takes a phone a while as well.
+    void ringCode()
+    return () => { window.removeEventListener('portfolio:scene-ready',landscape); window.removeEventListener('portfolio:crystal-ready',crystals) }
   }, [])
-  useFrame(() => {
-    const reverse = props.journey.current.reverseTarget !== undefined
-    if (!crystals && (props.journey.current.target > .02 || reverse)) setCrystals(true)
-    if (!rings && (props.journey.current.target > .6 || reverse)) setRings(true)
-  }, -1)
   return <>
-    {crystals && <Suspense fallback={null}><Crystal {...props} /></Suspense>}
-    {rings && <Suspense fallback={null}><Rings {...props} /></Suspense>}
+    <Suspense fallback={null}><Crystal {...props} start={landscapeReady} onLoaded={setCrystalsLoaded} /></Suspense>
+    {crystalsLoaded && <Suspense fallback={null}><Rings {...props} start={crystalsReady} /></Suspense>}
   </>
 }
 

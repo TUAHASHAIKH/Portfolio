@@ -285,17 +285,17 @@ function CrystalView({ assets, journey, reduced }: { assets: CrystalAssets; jour
   </group>
 }
 
-export function Crystal({ journey, reduced }: { journey: RefObject<Journey>; reduced: boolean }) {
+export function Crystal({ journey, reduced, start, onLoaded }: { journey: RefObject<Journey>; reduced: boolean; start: boolean; onLoaded: (loaded: boolean) => void }) {
   const { gl } = useThree()
   const [assets, setAssets] = useState<CrystalAssets | null>(null)
   useEffect(() => {
     let cancelled = false, loaded: CrystalAssets | null = null
     loadCrystalAssets(gl).then(result => {
       if (cancelled) result.dispose()
-      else { loaded = result; setAssets(result) }
+      else { loaded = result; setAssets(result); onLoaded(true) }
     }).catch(error => { if (!cancelled) { console.error('Crystal:', error); document.querySelector('#app')?.setAttribute('data-crystal-error', 'true') } })
     return () => { cancelled = true; loaded?.dispose() }
-  }, [gl])
-  return assets && <CrystalView assets={assets} journey={journey} reduced={reduced} />
+  }, [gl, onLoaded])
+  return start && assets && <CrystalView assets={assets} journey={journey} reduced={reduced} />
 }
 

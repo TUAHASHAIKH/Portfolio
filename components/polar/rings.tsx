@@ -13,7 +13,7 @@ import { ParticleSimulation } from './particle-simulation'
 import { inTurn, prepareSection } from './shader-preparation'
 import { drawnRatio } from './resolution'
 
-export function Rings(props: { journey: React.RefObject<Journey>; noise: THREE.Texture; reduced: boolean }) {
+export function Rings({ start, ...props }: { journey: React.RefObject<Journey>; noise: THREE.Texture; reduced: boolean; start: boolean }) {
   const { gl } = useThree()
   const [assets, setAssets] = useState<RingAssets | null>(null)
   useEffect(() => {
@@ -24,7 +24,7 @@ export function Rings(props: { journey: React.RefObject<Journey>; noise: THREE.T
     }).catch(error => { if (!cancelled) console.error('Ring assets:',error) })
     return () => { cancelled=true; loaded?.dispose() }
   },[gl])
-  return assets ? <RingPassage {...props} assets={assets} /> : null
+  return start && assets ? <RingPassage {...props} assets={assets} /> : null
 }
 
 function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; journey: React.RefObject<Journey>; noise: THREE.Texture; reduced: boolean }) {
