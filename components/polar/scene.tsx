@@ -5,9 +5,9 @@ import { ThemeLighting } from './theme-lighting'
 import { celestial } from './celestial'
 import { skyUniforms } from './sky-motion'
 import { bakeSkyLattice } from './sky-lattice'
-import { Canvas, events, useFrame, useThree } from '@react-three/fiber'
+import { addEffect, Canvas, events, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { loadPolarAssets, type PolarAssets } from './assets'
 import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
@@ -16,6 +16,7 @@ import { compileForTarget } from './shader-preparation'
 import { PostPipeline } from './post-pipeline'
 import { adaptResolution, drawnRatio, frameBudget, gpuDeadline, recordGpu, resolution } from './resolution'
 import { readyJourneyTarget } from './scene-readiness'
+import { followDisplay } from './frame-clock'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
 import { Assembly } from './assembly'
@@ -486,6 +487,7 @@ export default function App3D({ onReady, onLoading, reducedMotion, journey }: { 
   return <Canvas key={recovery} events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'}>
     <color attach="background" args={['#a0a5b1']} />
     <ContextRecovery recover={recover} />
+    <DisplayClock />
     <FrameBudget reduced={reducedMotion} />
     <FrameActivity reduced={reducedMotion} />
     <SkyMotion journey={journey} reduced={reducedMotion} />
@@ -502,6 +504,12 @@ function ContextRecovery({ recover }: { recover: () => void }) {
     canvas.addEventListener('webglcontextlost',lost)
     return () => canvas.removeEventListener('webglcontextlost',lost)
   }, [canvas,recover])
+  return null
+}
+
+function DisplayClock() {
+  const clock = useThree(state => state.clock)
+  useLayoutEffect(() => followDisplay(clock, addEffect), [clock])
   return null
 }
 

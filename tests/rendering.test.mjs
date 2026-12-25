@@ -25,6 +25,7 @@ const { ParticleSimulation } = await import(await load('particle-simulation'))
 const { ParticleFlow } = await import(await load('particle-flow'))
 const { readyJourneyTarget } = await import(await load('scene-readiness'))
 const { adaptResolution, frameBudget, gpuDeadline, recordGpu } = await import(await load('resolution'))
+const { followDisplay } = await import(await load('frame-clock'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 
 test('empty fluid sleeps, wakes on a stroke, and keeps the full pressure and decay passes', () => {
@@ -166,6 +167,23 @@ function runDevice(budget, seconds, gpu, { script = 3, cap = 1000 / 60, minimum 
   }
   return result
 }
+
+test('animation steps follow screen refreshes, not the moment a busy callback starts', t => {
+  let now = 1000, refresh
+  t.mock.method(performance, 'now', () => now)
+  t.mock.method(console, 'warn', () => {}) // three deprecates Clock, which fiber still uses
+  const clock = new THREE.Clock(), original = clock.getDelta
+  const release = followDisplay(clock, callback => { refresh = callback; return () => { refresh = null } })
+  clock.start()
+  const steps = [998, 1015, 1031, 1048, 1065].map((time, index) => { now = time + [0, 7, 1, 9, 2][index]; refresh(time); return Math.round(clock.getDelta() * 1000) })
+  assert.deepEqual(steps, [0, 17, 16, 17, 17])
+  assert(Math.abs(clock.elapsedTime - .067) < 1e-9)
+  // Pausing a hidden tab restarts the clock; the time away must not be one step.
+  clock.stop(); now = 90_000; clock.start(); refresh(90_003)
+  assert(clock.getDelta() < .01)
+  release()
+  assert.equal(refresh, null);assert.equal(clock.getDelta, original)
+})
 
 test('a capable device keeps full resolution and is never questioned', () => {
   const budget = frameBudget()
