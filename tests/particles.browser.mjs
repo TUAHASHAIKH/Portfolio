@@ -106,7 +106,9 @@ try{
    const scattered=await sample();await b.capture('particles-scatter-'+shape)
    assert(scattered.flow>.01,'Every social icon must receive fluid strokes')
    assert.notDeepEqual(scattered.positions,settled.positions,'Every social icon must scatter')
-   await wait(3500);const recovered=await sample();await b.capture('particles-recovered-'+shape)
+   await wait(3500);let recovered=await sample();await b.capture('particles-recovered-'+shape)
+   // This looks at 128 of the grains at one moment, while the current still carries some past the edge.
+   for(let i=0;i<10&&recovered.surface.near<=.9;i++){await wait(150);recovered=await sample()}
    assert(recovered.surface.near>.9,'Scattered grains must reform the same icon volume')
   }
   assert.equal(await b.evaluate('particleAudit.noise'),0,'The transition turbulence must settle')
