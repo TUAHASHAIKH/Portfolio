@@ -39,7 +39,6 @@ export function CrystalAnnotations({ crystal, bounds, kind = 'skills', journey }
     const place=(label:HTMLElement,x:number,y:number)=>{
       label.style.transform=`translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`
     }
-    crystal.current.updateWorldMatrix(true,false)
     const project=(x:number,y:number,z:number)=>{
       point.set(THREE.MathUtils.lerp(bounds.min.x,bounds.max.x,x),THREE.MathUtils.lerp(bounds.max.y,bounds.min.y,y),THREE.MathUtils.lerp(bounds.min.z,bounds.max.z,z))
       point.applyMatrix4(crystal.current!.matrixWorld).project(camera)

@@ -333,6 +333,17 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     return () => { cancelled = true; void lattice.then(baked => baked.dispose(), () => {}) }
   }, [gl,scene,camera,invalidate])
   useEffect(() => () => Object.values(surfaces).forEach(material => material.dispose()), [surfaces])
+  useEffect(() => {
+    // Every render call would otherwise work out all positions again, up to four
+    // times a frame. The landscape never moves on this side of the GPU, so its
+    // positions are settled here; the frame callback below refreshes the rest once.
+    landscape.current?.traverse(object => { object.updateMatrix(); object.matrixAutoUpdate = false })
+    landscape.current?.updateMatrixWorld(true)
+    scene.matrixWorldAutoUpdate = false
+    return () => { scene.matrixWorldAutoUpdate = true }
+  }, [scene])
+  // By now everything has its pose for this frame, and nothing has been drawn yet.
+  useFrame(() => { for (const object of scene.children) if (object.visible) object.updateMatrixWorld() }, .18)
   useFrame((_, frameDelta) => {
     if (!prepared.current) return
     const delta = Math.min(frameDelta, .25), mobile = size.width < 700
@@ -341,7 +352,6 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     if (landscape.current) {
       covered.current.height = gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') === 'true' ? curtainHeight(journeyView(p).mist) : 0
       landscape.current.visible = p > 8.6 || assembling || covered.current.height < 1
-      landscape.current.position.y = 0
     }
     const distance = mobile ? 1.65 : 1
     introTime.current = advanceLanding(introTime.current,frameDelta,reduced)

@@ -204,7 +204,6 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
       const mesh=iceMeshes[index].current
       visibleShards[index]=false
       if(!shard.current?.visible || !mesh?.visible)return
-      mesh.updateWorldMatrix(true,false)
       capture.sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld)
       visibleShards[index]=capture.frustum.intersectsSphere(capture.sphere)
     })
@@ -220,6 +219,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     coreMeshes.forEach(mesh=>{if(mesh.current)mesh.current.visible=true})
     plexuses.forEach(plexus=>{if(plexus.current)plexus.current.visible=false})
     if(landscape) landscape.visible=false
+    crystals.current.matrixWorldAutoUpdate=false
     materials.background.uniforms.alpha.value=1
     materials.background.uniforms.resolution.value.set(buffer.width,buffer.height)
     try {
@@ -234,6 +234,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
       rearMeshes.forEach((mesh,index)=>{if(mesh.current)mesh.current.visible=visibleShards[index]})
       gl.setRenderTarget(buffer);gl.render(crystals.current,camera)
     } finally {
+      crystals.current.matrixWorldAutoUpdate=true
       gl.autoClear=autoClear
       plexuses.forEach(plexus=>{if(plexus.current)plexus.current.visible=true})
       rearMeshes.forEach(mesh=>{if(mesh.current)mesh.current.visible=false})
