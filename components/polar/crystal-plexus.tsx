@@ -28,11 +28,11 @@ export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; r
     return {geometry,material,points}
   },[radius])
   useEffect(()=>()=>{resources.geometry.dispose();resources.material.dispose()},[resources])
-  useFrame(({camera},frameDelta)=>{
+  useFrame((_,frameDelta)=>{
     if(active?.current && !active.current.visible)return
     const delta=Math.min(frameDelta,.1)
     if(!reduced)time.current+=delta
-    const {points,geometry}=resources
+    const {points}=resources
     points.forEach(point=>{
       const angle=point.angle+(point.seed-.5)*time.current*.5, previous=point.position.y
       const y=THREE.MathUtils.euclideanModulo(point.y+point.seed*time.current*.25+1.5,3)-1.5
@@ -66,10 +66,15 @@ export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; r
       const target=current.some(link=>(link.from===index||link.to===index)&&!link.leaving)?1:0
       point.shown=reduced?target:THREE.MathUtils.damp(point.shown,target,8,delta)
     })
-    // Off the screen the lines keep drifting, but the graphics chip need not hear of it.
+  })
+  // Once every position for this frame is settled, and before the ice captures it. Off
+  // the screen the lines keep drifting, but the graphics chip need not hear of it.
+  useFrame(({camera})=>{
+    if(!lines.current || active?.current && !active.current.visible)return
     camera.updateMatrixWorld()
     view.frustum.setFromProjectionMatrix(view.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
-    if(!lines.current || !view.frustum.intersectsObject(lines.current))return
+    if(!view.frustum.intersectsObject(lines.current))return
+    const {points,geometry}=resources
     const positions=geometry.getAttribute('position') as THREE.BufferAttribute, visibility=geometry.getAttribute('visibility') as THREE.BufferAttribute
     let vertex=0
     const write=(x:number,y:number,z:number,light:number)=>{positions.setXYZ(vertex,x,y,z);visibility.setX(vertex,light);vertex++}
@@ -77,12 +82,11 @@ export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; r
       write(p.x-.012,p.y,p.z,shown*.55);write(p.x+.012,p.y,p.z,shown*.55)
       write(p.x,p.y-.018,p.z,shown*.55);write(p.x,p.y+.018,p.z,shown*.55)
     })
-    current.forEach(link=>{
+    links.current.forEach(link=>{
       const a=points[link.from].position,b=points[link.to].position,light=link.progress*.28
       write(a.x,a.y,a.z,light);write(THREE.MathUtils.lerp(a.x,b.x,link.progress),THREE.MathUtils.lerp(a.y,b.y,link.progress),THREE.MathUtils.lerp(a.z,b.z,link.progress),light)
     })
     geometry.setDrawRange(0,vertex);positions.needsUpdate=true;visibility.needsUpdate=true
-  // Once every position for this frame is settled, and before the ice captures it.
   },.19)
   return <lineSegments ref={lines} name="crystal-dynamic-plexus" geometry={resources.geometry} material={resources.material} raycast={()=>{}} renderOrder={16}/>
 }
