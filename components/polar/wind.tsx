@@ -40,14 +40,15 @@ export function Wind({ intro, landscape }: { intro: RefObject<number>; landscape
           alpha*=max(0.,1.-length(vUv-.5)*2.)*introAlpha;
           gl_FragColor=vec4(mix(vec3(1.),vec3(.66,.76,.85),night)*mix(.75,1.,1.-min(10.,radius)/10.),clamp(alpha,0.,1.)*mix(1.,.6,night));}`,
     })
-    return {geometry,material,positions,velocities,seeds,offset,time:0,accumulator:0}
+    return {geometry,material,positions,velocities,seeds,offset,time:0}
   }, [])
   useEffect(()=>()=>{resources.geometry.dispose();resources.material.dispose()},[resources])
   useFrame((_,delta)=>{
     // Hidden ancestors suppress drawing, but do not stop useFrame callbacks.
     if (!landscape.current?.visible) return
-    resources.accumulator+=Math.min(delta,.05)
-    while(resources.accumulator>=1/60){resources.time+=1/60;stepWind(resources.positions,resources.velocities,resources.seeds,resources.time);resources.accumulator-=1/60}
+    const step=Math.min(delta,.05)
+    resources.time+=step
+    stepWind(resources.positions,resources.velocities,resources.seeds,resources.time,step*60)
     resources.offset.needsUpdate=true
     resources.material.uniforms.time.value=resources.time
     resources.material.uniforms.introAlpha.value=landingPose(intro.current).snow

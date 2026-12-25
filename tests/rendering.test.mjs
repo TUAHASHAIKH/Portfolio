@@ -26,6 +26,7 @@ const { ParticleFlow } = await import(await load('particle-flow'))
 const { readyJourneyTarget } = await import(await load('scene-readiness'))
 const { adaptResolution, frameBudget, gpuDeadline, recordGpu } = await import(await load('resolution'))
 const { followDisplay } = await import(await load('frame-clock'))
+const { stepWind } = await import(await load('wind-motion'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 
 test('empty fluid sleeps, wakes on a stroke, and keeps the full pressure and decay passes', () => {
@@ -183,6 +184,24 @@ test('animation steps follow screen refreshes, not the moment a busy callback st
   assert(clock.getDelta() < .01)
   release()
   assert.equal(refresh, null);assert.equal(clock.getDelta, original)
+})
+
+test('snow drifts evenly in every frame and follows the same path on every display', () => {
+  const run = rate => {
+    const positions = new Float32Array([1, 2, 3, -4, 5, -6]), velocities = new Float32Array(6), seeds = new Float32Array([.2, .8]), moved = []
+    for (let frame = 1; frame <= rate * 3; frame++) {
+      const before = positions[2]
+      stepWind(positions, velocities, seeds, frame / rate, 60 / rate)
+      moved.push(positions[2] - before)
+    }
+    return { positions, moved: moved.slice(-20) }
+  }
+  const reference = run(60)
+  for (const rate of [30, 48, 90, 120, 144]) {
+    const { positions, moved } = run(rate)
+    positions.forEach((value, index) => assert(Math.abs(value - reference.positions[index]) < .01, `${rate} Hz, coordinate ${index}: ${value}`))
+    assert(moved.every(distance => Math.abs(distance * rate / 60 - .0225) < .0001), `${rate} Hz: ${moved}`)
+  }
 })
 
 test('a capable device keeps full resolution and is never questioned', () => {
