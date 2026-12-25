@@ -25,6 +25,12 @@
     "test:effects-browser": "node tests/effects.browser.mjs",
     "start": "next start"
   },
+  "browserslist": [
+    "chrome 93",
+    "edge 93",
+    "firefox 98",
+    "safari 15.4"
+  ],
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
