@@ -336,7 +336,14 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     // Queue hero shader compilation before the first visible draw. Waiting on
     // parallel compilation avoids blocking the first animation frame on link.
     void Promise.all([compileForTarget(gl,scene,camera,target),lattice]).then(() => {
-      if (!cancelled) { prepared.current = true; invalidate() }
+      if (cancelled) return
+      // Some of it, such as the finished igloo, first shows in the middle of the
+      // entrance. Drawing that now puts its shape and pictures in place in time.
+      const later: THREE.Object3D[] = [], previous = gl.getRenderTarget()
+      landscape.current?.traverse(object => { if (!object.visible) { object.visible = true; later.push(object) } })
+      try { gl.setRenderTarget(target); gl.render(scene,camera) }
+      finally { gl.setRenderTarget(previous); for (const object of later) object.visible = false }
+      prepared.current = true; invalidate()
     }).catch(error => {
       if (!cancelled) { console.error('Landscape shader preparation:',error); prepared.current = true; invalidate() }
     }).finally(() => target.dispose())
