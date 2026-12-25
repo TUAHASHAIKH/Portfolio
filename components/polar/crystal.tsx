@@ -1,11 +1,12 @@
 'use client'
 
 import { night } from './theme-uniform'
+import { makeIce } from './crystal-ice'
 import { celestial } from './celestial'
 import { skyUniforms } from './sky-motion'
-import { MeshTransmissionMaterial, useFBO } from '@react-three/drei'
+import { useFBO } from '@react-three/drei'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { createRef, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { createRef, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as THREE from 'three'
 import { loadCrystalAssets, type CrystalAssets } from './crystal-assets'
 import { CRYSTAL_KINDS, crystalJourney, crystalPose, journeyView, type Journey } from './journey'
@@ -37,7 +38,7 @@ function unclip(renderer: THREE.WebGLRenderer) {
   renderer.state.setScissorTest(target.scissorTest)
 }
 
-function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAssets; noise: THREE.Texture; journey: RefObject<Journey>; reduced: boolean }) {
+function CrystalView({ assets, journey, reduced }: { assets: CrystalAssets; journey: RefObject<Journey>; reduced: boolean }) {
   const rig = useRef<THREE.Group>(null), crystals = useRef<THREE.Group>(null), backdrop = useRef<THREE.Mesh>(null)
   const shards = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Group>()), [])
   const iceMeshes = useMemo(() => CRYSTAL_KINDS.map(()=>createRef<THREE.Mesh>()), [])
@@ -101,43 +102,6 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     window.addEventListener('portfolio:crystal-detail', change)
     return () => window.removeEventListener('portfolio:crystal-detail', change)
   }, [interactions])
-  const prepareIce = useCallback((material: THREE.MeshPhysicalMaterial | null, index: number) => {
-    if (!material || material.userData.atmosphericIce) return
-    material.userData.atmosphericIce = true
-    const compile = material.onBeforeCompile
-    material.onBeforeCompile = (shader, renderer) => {
-      compile.call(material, shader, renderer)
-      shader.uniforms.night = night
-      shader.uniforms.surfaceFrost = fields[index]
-      shader.uniforms.clearTransmission = {value:backBuffer.texture}
-      shader.uniforms.frostTriangles = { value: assets.triangles }
-      shader.uniforms.iceTint = { value: new THREE.Vector3().fromArray(index===2?[.27,.34,.44]:[.42,.49,.60]) }
-      shader.uniforms.iceTintStrength = { value: index===2?.3:.22 }
-      shader.uniforms.iceSurfaceRoughness = { value: index===2?.7:1 }
-      shader.vertexShader = 'attribute vec2 frostUv;varying vec2 vFrostUv;\n'+shader.vertexShader
-      shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\nvFrostUv=frostUv;')
-      shader.fragmentShader = 'vec4 clearIceLight;uniform float night;uniform vec3 iceTint;uniform float iceTintStrength;uniform float iceSurfaceRoughness;uniform sampler2D clearTransmission;uniform sampler2D surfaceFrost;uniform sampler2D frostTriangles;varying vec2 vFrostUv;\n'+shader.fragmentShader
-      // The straight-through fallback is identical for all 24 RGB refraction
-      // samples. Project and sample it once per surface fragment.
-      shader.fragmentShader = shader.fragmentShader.replace('if (material.transmission != 0.0) {', `if (material.transmission != 0.0) {
-        vec4 straightClip=projectionMatrix*viewMatrix*vec4(vWorldPosition,1.);
-        vec2 straightUv=clamp(straightClip.xy/straightClip.w*.5+.5,vec2(.001),vec2(.999));
-        clearIceLight=texture2D(clearTransmission,straightUv);`)
-      shader.fragmentShader = shader.fragmentShader.replace('vec4 transmittedLight = getTransmissionSample( refractionCoords, roughness, ior );',`vec4 transmittedLight = getTransmissionSample(clamp(refractionCoords,vec2(.001),vec2(.999)),roughness,ior);
-        float valid=step(0.,refractionCoords.x)*step(refractionCoords.x,1.)*step(0.,refractionCoords.y)*step(refractionCoords.y,1.);
-        float energy=smoothstep(.004,.035,max(transmittedLight.r,max(transmittedLight.g,transmittedLight.b)));
-        transmittedLight=mix(clearIceLight,transmittedLight,valid*energy);`)
-      shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor*=mix(1.,.55,night)*iceSurfaceRoughness*(1.-texture2D(surfaceFrost,vFrostUv).r*.95);')
-      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>',THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale;mapN.xy*=1.-texture2D(surfaceFrost,vFrostUv).r;'))
-      shader.fragmentShader = shader.fragmentShader.replace('vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',`vec2 field=texture2D(surfaceFrost,vFrostUv).rg;
-        float grid=texture2D(frostTriangles,vNormalMapUv*9.).r;
-        totalEmissiveRadiance+=vec3(.23,.36,.56)*field.g*2.+vec3(grid)*(field.g*10.+field.r*field.r);
-        vec3 outgoingLight=totalDiffuse+totalSpecular+totalEmissiveRadiance;`)
-      shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>',
-        '#include <dithering_fragment>\ngl_FragColor.rgb=mix(clamp(gl_FragColor.rgb,0.,1.),mix(iceTint,vec3(.018,.065,.09),night),iceTintStrength);gl_FragColor.rgb=mix(gl_FragColor.rgb,gl_FragColor.rgb*vec3(.5,.85,1.)+vec3(.012,.032,.045)*pow(1.-abs(dot(normal,normalize(vViewPosition))),3.),night);')
-    }
-    material.needsUpdate = true
-  }, [assets,fields,backBuffer])
   const materials = useMemo(() => {
     const core = new THREE.MeshBasicMaterial({ map: assets.coreMap })
     const background = new THREE.ShaderMaterial({
@@ -162,8 +126,14 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
           if(night>0.)color=mix(color,nightSky(gl_FragCoord.xy/resolution,aspect,time,.28)+vec3(.002,.004,.009)*mist,night);
           gl_FragColor=vec4(color,curtain);}`,
     })
-    return { core, background }
-  }, [assets, noise])
+    // The outside, then the rear faces that only show through it.
+    const ice = surfaces.map((surface, index) => [THREE.FrontSide, THREE.BackSide].map(side => makeIce({
+      side, behind: (side === THREE.FrontSide ? buffer : backBuffer).texture, behindClear: backBuffer.texture, frost: fields[index],
+      environment: assets.environment, triangles: assets.triangles, roughness: surface.roughness, normal: surface.normal,
+      tint: index === 2 ? [.27, .34, .44] : [.42, .49, .60], tintStrength: index === 2 ? .3 : .22, surfaceRoughness: index === 2 ? .7 : 1,
+    })))
+    return { core, background, ice }
+  }, [assets, surfaces, fields, buffer, backBuffer])
   const materialLifetime=useMemo(()=>({users:0,preparation:Promise.resolve()}),[materials])
   useEffect(() => { scene.userData.crystalGrade = assets.grade; return () => { delete scene.userData.crystalGrade } }, [scene, assets])
   useEffect(() => {
@@ -247,7 +217,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
   }, .2)
   useEffect(() => {
     materialLifetime.users++
-    return()=>{materialLifetime.users--;void materialLifetime.preparation.then(()=>{if(materialLifetime.users===0)Object.values(materials).forEach(material=>material.dispose())})}
+    return()=>{materialLifetime.users--;void materialLifetime.preparation.then(()=>{if(materialLifetime.users===0)[materials.core,materials.background,...materials.ice.flat()].forEach(material=>material.dispose())})}
   }, [materials,materialLifetime])
   useFrame(({ camera, size, gl }, delta) => {
     interactions.forEach((state,index)=>{if(!interactive(index)&&state.current.active)leave(index)})
@@ -310,12 +280,8 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
     <mesh ref={backdrop} position={[0,0,-4]} material={materials.background} renderOrder={7} onBeforeRender={unclip}><planeGeometry args={[40,30]} /></mesh>
     <group ref={crystals}>
     {surfaces.map((surface,index)=><group key={CRYSTAL_KINDS[index]} ref={shards[index]} name={`${CRYSTAL_KINDS[index]}-crystal`} onPointerMove={event=>move(index,event)} onPointerOut={()=>leave(index)} onClick={event=>explore(index,event)} raycast={()=>interactive(index)?undefined:false}>
-      <mesh ref={iceMeshes[index]} geometry={surface.geometry} renderOrder={12} onBeforeRender={unclip}>
-        <MeshTransmissionMaterial transparent ref={material => prepareIce(material as unknown as THREE.MeshPhysicalMaterial,index)} resolution={1} buffer={buffer.texture} samples={8} color="#e0e8ef" roughness={.65} roughnessMap={surface.roughness} normalMap={surface.normal} normalScale={new THREE.Vector2(1,1)} envMap={assets.environment} envMapIntensity={.91} envMapRotation={new THREE.Euler(0,Math.PI,0)} ior={1.18} reflectivity={.3} thickness={2} transmission={1} chromaticAberration={.1} anisotropicBlur={0} temporalDistortion={0} />
-      </mesh>
-      <mesh ref={rearMeshes[index]} visible={false} geometry={surface.geometry} renderOrder={12} raycast={()=>{}}>
-        <MeshTransmissionMaterial transparent ref={material => prepareIce(material as unknown as THREE.MeshPhysicalMaterial,index)} side={THREE.BackSide} resolution={1} buffer={backBuffer.texture} samples={8} color="#e0e8ef" roughness={.65} roughnessMap={surface.roughness} normalMap={surface.normal} normalScale={new THREE.Vector2(1,1)} envMap={assets.environment} envMapIntensity={.91} envMapRotation={new THREE.Euler(0,Math.PI,0)} ior={1.18} reflectivity={.3} thickness={2} transmission={1} chromaticAberration={.1} anisotropicBlur={0} temporalDistortion={0} />
-      </mesh>
+      <mesh ref={iceMeshes[index]} geometry={surface.geometry} material={materials.ice[index][0]} renderOrder={12} onBeforeRender={unclip} />
+      <mesh ref={rearMeshes[index]} visible={false} geometry={surface.geometry} material={materials.ice[index][1]} renderOrder={12} raycast={()=>{}} />
       <mesh ref={coreMeshes[index]} geometry={assets.core} material={materials.core} renderOrder={11} />
       <group ref={plexuses[index]}><CrystalPlexus reduced={reduced} active={shards[index]} radius={surface.geometry.boundingSphere!.radius*.9} /></group>
       <CrystalAnnotations crystal={shards[index]} bounds={surface.geometry.boundingBox!} kind={CRYSTAL_KINDS[index]} journey={journey} />
@@ -324,7 +290,7 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
   </group>
 }
 
-export function Crystal({ noise, journey, reduced }: { noise: THREE.Texture; journey: RefObject<Journey>; reduced: boolean }) {
+export function Crystal({ journey, reduced }: { journey: RefObject<Journey>; reduced: boolean }) {
   const { gl } = useThree()
   const [assets, setAssets] = useState<CrystalAssets | null>(null)
   useEffect(() => {
@@ -335,6 +301,6 @@ export function Crystal({ noise, journey, reduced }: { noise: THREE.Texture; jou
     }).catch(error => { if (!cancelled) { console.error('Crystal:', error); document.querySelector('#app')?.setAttribute('data-crystal-error', 'true') } })
     return () => { cancelled = true; loaded?.dispose() }
   }, [gl])
-  return assets && <CrystalView assets={assets} noise={noise} journey={journey} reduced={reduced} />
+  return assets && <CrystalView assets={assets} journey={journey} reduced={reduced} />
 }
 

@@ -28,6 +28,21 @@ const { adaptResolution, frameBudget, gpuDeadline, recordGpu } = await import(aw
 const { followDisplay } = await import(await load('frame-clock'))
 const { WIND_SWAY, windFlake } = await import(await load('wind-motion'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
+const { makeIce } = await import(await load('crystal-ice'))
+
+test('the ice finds its places in the shader of three and does not change its own program key', () => {
+  const texture=new THREE.Texture()
+  const ice=makeIce({side:THREE.BackSide,behind:texture,behindClear:texture,environment:texture,roughness:texture,normal:texture,triangles:texture,frost:{value:texture},tint:[1,1,1],tintStrength:.2,surfaceRoughness:1})
+  const { vertexShader,fragmentShader }=THREE.ShaderLib.physical,shader={uniforms:{},vertexShader,fragmentShader}
+  const before=JSON.stringify(ice.defines)
+  ice.onBeforeCompile(shader)
+  // three looks a finished program up by these: a change here means building it twice.
+  assert.equal(JSON.stringify(ice.defines),before)
+  assert(!shader.fragmentShader.includes('#include <transmission'))
+  assert(shader.vertexShader.includes('vFrostUv=frostUv;'))
+  for(const name of ['behind','behindClear','surfaceFrost','frostTriangles'])assert(shader.fragmentShader.includes(`uniform sampler2D ${name};`)&&shader.uniforms[name],name)
+  ice.dispose()
+})
 
 test('empty fluid sleeps, wakes on a stroke, and keeps the full pressure and decay passes', () => {
   const flow=new ParticleFlow(),screen={},color=new THREE.Color(.2,.3,.4)
