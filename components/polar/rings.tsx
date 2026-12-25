@@ -9,7 +9,7 @@ import { loadRingAssets, type RingAssets } from './ring-assets'
 import { ringJourney } from './ring-journey'
 import { makeRingMaterials } from './ring-materials'
 import { SocialParticles } from './social-particles'
-import { ParticleSimulation } from './particle-simulation'
+import { drawsFloats, ParticleSimulation } from './particle-simulation'
 import { inTurn, prepareSection } from './shader-preparation'
 import { drawnRatio } from './resolution'
 
@@ -36,7 +36,7 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
   const floor = useRef<THREE.Mesh>(null), core = useRef<THREE.Points>(null), tunnel = useRef<THREE.Mesh>(null)
   const clock = useRef(0)
   const materials = useMemo(() => makeRingMaterials(assets,noise),[assets,noise])
-  const simulation = useMemo(() => new ParticleSimulation(assets.shapes,assets.volumes),[assets])
+  const simulation = useMemo(() => new ParticleSimulation(assets.shapes,assets.volumes,drawsFloats(gl)),[assets,gl])
   const lifetime = useMemo(() => ({users:0,preparation:Promise.resolve()}),[materials,simulation])
   const view = useMemo(() => ({ camera:new THREE.PerspectiveCamera(22,1,.02,100), target:new THREE.Vector3(), upright:new THREE.Vector3(0,1,0), scale:new THREE.Matrix4() }),[])
   useEffect(()=>{

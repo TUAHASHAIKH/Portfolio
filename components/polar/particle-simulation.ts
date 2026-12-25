@@ -3,13 +3,17 @@ import { ParticleFlow } from './particle-flow'
 import { particleNoise } from './particle-noise'
 import { compileForTarget } from './shader-preparation'
 
+// Some phones can only draw into half floats. Those still place a grain to within a
+// fraction of its size, where full ones would leave every grain at the same point.
+export const drawsFloats=(renderer:THREE.WebGLRenderer)=>renderer.extensions.has('EXT_color_buffer_float')
+
 // Direct3D builds a shader with two outputs a second time when it first draws, and
 // nothing on screen can move until that is done. A handful of grains gets it over with
 // behind the loading screen. While they exist, three hands their shader on to the rest.
 export function rehearseParticles(renderer: THREE.WebGLRenderer) {
   const volume=new THREE.Data3DTexture(new Uint8Array(4),1,1,1)
   volume.needsUpdate=true
-  const simulation=new ParticleSimulation(Array.from({length:4},()=>new Float32Array(256*4)),[volume])
+  const simulation=new ParticleSimulation(Array.from({length:4},()=>new Float32Array(256*4)),[volume],drawsFloats(renderer))
   let ended=false
   const rehearsed=simulation.compile(renderer).then(()=>{if(!ended)for(const step of simulation.rehearsal(renderer))step()})
     .catch(error=>console.error('Particle rehearsal:',error))
@@ -31,11 +35,11 @@ export class ParticleSimulation {
   private aspect=1
   private transitionTime=0
   // Each shape holds the resting place of every grain, one texel each (see ring-core.js).
-  constructor(shapes:Float32Array<ArrayBuffer>[],private volumes:THREE.Texture[]){
+  constructor(shapes:Float32Array<ArrayBuffer>[],private volumes:THREE.Texture[],fullFloats=true){
     // WebGL2 float targets do not require power-of-two dimensions. Pack every
     // grain without simulating 112,144 empty pixels on each contact frame.
     const width=256,height=shapes[0].length/width/4
-    this.targets=[0,1].map(()=>new THREE.WebGLRenderTarget(width,height,{count:2,type:THREE.FloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter}))
+    this.targets=[0,1].map(()=>new THREE.WebGLRenderTarget(width,height,{count:2,type:fullFloats?THREE.FloatType:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter}))
     this.sources=shapes.map(data=>{
       const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType)
       texture.needsUpdate=true;return texture

@@ -172,7 +172,11 @@ test('the simulation keeps all 150,000 contact grains in buffers of the size the
   const simulation=new ParticleSimulation([image,image,image,image],[volume])
   assert.equal(simulation.position.image.width,256)
   assert.equal(simulation.position.image.height,586)
-  simulation.dispose();volume.dispose()
+  assert.equal(simulation.position.type,THREE.FloatType)
+  // On phones that cannot draw into full floats.
+  const coarse=new ParticleSimulation([image,image,image,image],[volume],false)
+  assert.equal(coarse.position.type,THREE.HalfFloatType);assert.equal(coarse.velocity.type,THREE.HalfFloatType)
+  coarse.dispose();simulation.dispose();volume.dispose()
 })
 
 // A 60 Hz screen fed by a device whose GPU time grows with the pixels it draws.
