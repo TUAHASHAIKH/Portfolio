@@ -16,7 +16,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { loadPolarAssets, type PolarAssets } from './assets'
 import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
 import { makeIceBatch } from './ice-batch'
-import { compileForTarget } from './shader-preparation'
+import { compileForTarget, passGeometry } from './shader-preparation'
 import { readyJourneyTarget } from './scene-readiness'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
@@ -159,7 +159,7 @@ function PostProcessing({ assets, journey, reduced, prepared, onReady }: { asset
     // Prepare the full pass chain, including bloom's five blur variants, before
     // linking any of it in a visible frame or under the first wheel gesture.
     const warmScene = new THREE.Scene()
-    const geometry = new THREE.PlaneGeometry(2, 2)
+    const geometry = passGeometry()
     const target = new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
     const camera = new THREE.OrthographicCamera(-1,1,1,-1,0,1)
     let cancelled = false
