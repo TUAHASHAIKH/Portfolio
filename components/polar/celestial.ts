@@ -34,10 +34,11 @@ vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
   // Two curved emission sheets: a bright lower hem, translucent green
   // body, and a long teal tail. Warping the entire sheet keeps rays attached
   // to the folds as they advect, rather than scrolling a striped texture.
-  // No fold hangs below .7, and its halo there fades by e^-24 per screen height:
-  // under .4 it is less than a tenth of one display level, so shade nothing.
-  if(uv.y>.4)for(int i=0;i<2;i++){
+  for(int i=0;i<2;i++){
     float k=float(i),flow=t*.23;
+    // The folds hang no lower than .7 and .83, and the halo below them fades by
+    // e^-24 per screen height: .3 further down it is under a tenth of one level.
+    if(uv.y<.4+k*.13)continue;
     float x=(uv.x-.5)*min(aspect,1.8)+.5;
     float drift=flow*.32+k*1.9;
     float warp=skyCloud(vec2(x*2.8-drift*.18,k*3.+flow*.12));
@@ -49,9 +50,9 @@ vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
     float swept=folded+sin(h*8.+flow*.28)*h*.35;
     float vitality=.55+.45*skyNoise(vec2(swept*4.-flow*.3,k+flow*.07));
     float envelope=(.25+.75*pow(max(0.,sin(uv.x*3.14159)),.6))*(.6+.4*sin(swept*2.+k+1.));
-    // Below a curtain, its body and upper veil are zero and the Gaussian
-    // fringes underflow. Keep the same diffuse halo without shading its rays.
-    if(h<-.3){
+    // Below a curtain its body and upper veil are zero, and the Gaussian fringes
+    // have fallen to a millionth. Keep the diffuse halo without shading its rays.
+    if(h<-.09){
       col+=vec3(.025,.12,.12)*exp(-abs(h)*24.)*vitality*envelope*aurora*(.95-k*.22);
       continue;
     }
