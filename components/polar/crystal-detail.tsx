@@ -6,6 +6,7 @@ import { portfolioProjects, portfolioSkills } from './portfolio-content'
 import { SOCIAL_LINKS } from './social-links'
 import type { CrystalKind } from './journey'
 import { smoothDetailScroll } from './detail-scroll'
+import { journeyDistance } from './journey-distance'
 import './crystal-detail.css'
 
 const titles = { skills: 'Skills', projects: 'Selected Projects', about: 'About Me' }
@@ -53,13 +54,12 @@ export function CrystalDetail({ kind }: { kind: CrystalKind }) {
       if (!element || document.querySelector('dialog[open]')) return
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       window.dispatchEvent(new CustomEvent('portfolio:center-crystal', { detail: { kind, explicit: true } }))
-      const progress = window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
+      const progress = window.scrollY / journeyDistance()
       const overflow = document.documentElement.style.overflow
       document.documentElement.style.overflow = 'hidden'
       restore.current = () => {
         document.documentElement.style.overflow = overflow
-        const distance = document.documentElement.scrollHeight - window.innerHeight
-        window.scrollTo({ top: progress * distance, behavior: 'instant' })
+        window.scrollTo({ top: progress * journeyDistance(), behavior: 'instant' })
       }
       document.querySelector('#app')?.setAttribute('data-detail', kind)
       element.dataset.phase = 'opening'

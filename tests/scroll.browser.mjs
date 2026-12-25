@@ -188,6 +188,17 @@ try {
   await close()
   console.log('PASS mobile rotation, native touch, modal touch isolation, reduced motion, and overflow')
 
+  // A phone's address bar returns: less of the page shows, but nothing may move.
+  await send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 80 }); await go(.3)
+  const layout = () => evaluate(`({top:scrollY,distance:document.querySelector('.journey-track').offsetHeight-document.querySelector('#webgl').offsetHeight,canvas:[document.querySelector('canvas').width,document.querySelector('canvas').height]})`)
+  const barHidden = await layout()
+  await evaluate('window.fullHeight=Object.getOwnPropertyDescriptor(window,"innerHeight");Object.defineProperty(window,"innerHeight",{configurable:true,get:()=>764});window.dispatchEvent(new Event("resize"))')
+  await wait(300)
+  assert.deepEqual(await layout(), barHidden, 'The address bar moved the journey or resized the canvas')
+  await evaluate('Object.defineProperty(window,"innerHeight",window.fullHeight);window.dispatchEvent(new Event("resize"))')
+  await send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 0 })
+  console.log('PASS mobile address bar leaves the scroll position and canvas alone')
+
   await go(.1);await wait(300)
   const staticA=await send('Page.captureScreenshot',{format:'png'});await wait(250)
   const staticB=await send('Page.captureScreenshot',{format:'png'})

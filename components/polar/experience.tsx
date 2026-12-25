@@ -12,6 +12,7 @@ import { CrystalReadout } from './crystal-readout'
 import { SocialControls } from './social-controls'
 import { scrollToJourney, journeyToScroll, reverseScrollTarget } from './scroll-path'
 import { boundedScrollTarget, ownsNavigationKey, wheelPixels } from './scroll-input'
+import { journeyDistance } from './journey-distance'
 import { portfolioAudio } from './audio-engine'
 import { useSoundscape } from './use-soundscape'
 import { GlitchEffects } from './glitch-effects'
@@ -40,7 +41,6 @@ export function PolarExperience() {
   }, [ready])
 
   useEffect(() => {
-    const track = document.querySelector<HTMLElement>('.journey-track')
     let distance = 0
     let centering: number | null = null
     let intentUntil = 0
@@ -97,7 +97,7 @@ export function PolarExperience() {
       else if(target>distance)state.forwardTarget=JOURNEY_END+scrollToJourney(JOURNEY_END*(target/distance-1))
     }
     const forwardLoop=(pixels:number)=>{
-      const excess=Math.max(0,pixels-(distance-window.scrollY))
+      const excess=Math.max(0,pixels-Math.max(0,distance-window.scrollY))
       if(!excess)return
       journey.current.forwardTarget=Math.min(JOURNEY_END*2-.001,(journey.current.forwardTarget??JOURNEY_END)+excess/distance*JOURNEY_END)
     }
@@ -148,18 +148,20 @@ export function PolarExperience() {
       update()
     }
     const measure = () => {
+      const nextDistance = journeyDistance()
+      // Moving the page or dropping a gesture here would interrupt a swipe.
+      if(nextDistance===distance)return
       cancelCenter()
-      const nextDistance = Math.max(1, (track?.offsetHeight || window.innerHeight * (1+2.2*JOURNEY_END)) - window.innerHeight)
-      if(distance&&nextDistance!==distance){
-        // A rotation or mobile toolbar resize changes pixels, not the user's
-        // place in the journey. Preserve the destination, including at a seam.
+      if(distance){
+        // A rotation changes pixels, not the user's place in the journey.
+        // Preserve the destination, including at a seam.
         window.scrollTo({top:nextDistance*journeyToScroll(journey.current.target)/JOURNEY_END,behavior:'instant'})
       }
       distance = nextDistance
       update()
     }
     const observer = new ResizeObserver(measure)
-    if (track) observer.observe(track)
+    for (const element of document.querySelectorAll('.journey-track,#webgl')) observer.observe(element)
     measure()
     window.addEventListener('scroll', update, { passive: true })
     window.addEventListener('resize', measure)
