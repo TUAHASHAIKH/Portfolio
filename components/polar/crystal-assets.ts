@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { acquireDecoders } from './asset-decoders'
+import { blockRaycast } from './block-raycast'
 import { loadCrystalEnvironment } from './crystal-environment'
 
 export type CrystalAssets = Awaited<ReturnType<typeof loadCrystalAssets>>
@@ -44,7 +45,7 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     result.computeBoundingBox()
     result.computeBoundingSphere()
     if (isCrystal) result.setAttribute('frostUv',result.getAttribute('uv1'))
-    return result
+    return Object.assign(result, { raycast: blockRaycast(result) })
   }
   async function texture(name: string, color = false, packed = false) {
     const url = `/scene/textures/${name}.ktx2`, result = (await (packed ? loadPacked(url) : ktx.loadAsync(url))).clone()

@@ -64,7 +64,7 @@ function CrystalView({ assets, journey, reduced }: { assets: CrystalAssets; jour
   const interactions = useMemo(() => [interaction,projectsInteraction,aboutInteraction], [])
   const surfaces = useMemo(() => [assets,assets.projects,assets.about], [assets])
   // Also decides whether the pointer needs testing against the ice at all: false
-  // from a group's raycast skips its children, thousands of triangles each.
+  // from a group's raycast skips its children.
   const interactive = (index: number) => {
     const state=crystalJourney(journey.current.value)
     return state[`${CRYSTAL_KINDS[index]}Interactive`]
@@ -275,9 +275,9 @@ function CrystalView({ assets, journey, reduced }: { assets: CrystalAssets; jour
     <mesh ref={backdrop} position={[0,0,-4]} material={materials.background} renderOrder={7} onBeforeRender={unclip}><planeGeometry args={[40,30]} /></mesh>
     <group ref={crystals}>
     {surfaces.map((surface,index)=><group key={CRYSTAL_KINDS[index]} ref={shards[index]} name={`${CRYSTAL_KINDS[index]}-crystal`} onPointerMove={event=>move(index,event)} onPointerOut={()=>leave(index)} onClick={event=>explore(index,event)} raycast={()=>interactive(index)?undefined:false}>
-      <mesh ref={iceMeshes[index]} geometry={surface.geometry} material={materials.ice[index][0]} renderOrder={12} onBeforeRender={unclip} />
+      <mesh ref={iceMeshes[index]} geometry={surface.geometry} material={materials.ice[index][0]} renderOrder={12} onBeforeRender={unclip} raycast={surface.geometry.raycast} />
       <mesh ref={rearMeshes[index]} visible={false} geometry={surface.geometry} material={materials.ice[index][1]} renderOrder={12} raycast={()=>{}} />
-      <mesh ref={coreMeshes[index]} geometry={assets.core} material={materials.core} renderOrder={11} />
+      <mesh ref={coreMeshes[index]} geometry={assets.core} material={materials.core} renderOrder={11} raycast={assets.core.raycast} />
       <group ref={plexuses[index]}><CrystalPlexus reduced={reduced} active={shards[index]} radius={surface.geometry.boundingSphere!.radius*.9} /></group>
       <CrystalAnnotations crystal={shards[index]} bounds={surface.geometry.boundingBox!} kind={CRYSTAL_KINDS[index]} journey={journey} />
     </group>)}

@@ -29,6 +29,31 @@ const { followDisplay } = await import(await load('frame-clock'))
 const { WIND_SWAY, windFlake } = await import(await load('wind-motion'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 const { makeIce } = await import(await load('crystal-ice'))
+const { blockRaycast } = await import(await load('block-raycast'))
+
+test('the pointer finds the same spots on the ice as a test of every triangle', () => {
+  const geometry=new THREE.TorusKnotGeometry(1,.35,96,14)
+  geometry.setAttribute('uv1',geometry.getAttribute('uv').clone())
+  const material=new THREE.MeshBasicMaterial(),all=new THREE.Mesh(geometry,material),blocks=new THREE.Mesh(geometry,material)
+  blocks.raycast=blockRaycast(geometry)
+  let random=7,found=0,tested=0
+  const next=()=>(random=random*16807%2147483647)/2147483647-.5
+  const read=geometry.index.getX.bind(geometry.index)
+  geometry.index.getX=index=>{tested++;return read(index)}
+  const cost=[0,0]
+  for(let turn=0;turn<300;turn++) {
+    for(const mesh of [all,blocks]){mesh.position.set(turn%7*.1,.2,-.3);mesh.rotation.set(turn,turn*.7,.2);mesh.scale.setScalar(.7);mesh.updateMatrixWorld(true)}
+    const origin=new THREE.Vector3(next()*2,next()*2,4),aim=new THREE.Vector3(next()*3,next()*3,-.3)
+    const raycaster=new THREE.Raycaster(origin,aim.sub(origin).normalize())
+    const [expected,actual]=[all,blocks].map((mesh,index)=>{tested=0;const hits=raycaster.intersectObject(mesh);cost[index]+=tested;return hits})
+    assert.deepEqual(actual.map(hit=>[hit.distance,hit.faceIndex,...hit.point,...hit.uv1]),expected.map(hit=>[hit.distance,hit.faceIndex,...hit.point,...hit.uv1]))
+    assert.ok(actual.every(hit=>hit.object===blocks))
+    found+=expected.length
+  }
+  assert.ok(found>150,`${found} hits`)
+  assert.ok(cost[1]<cost[0]/10,`${cost[1]} of ${cost[0]} corners read`)
+  assert.deepEqual(geometry.drawRange,{start:0,count:Infinity},'the mesh must still be drawn whole')
+})
 
 test('textures unpacked away from the page are the same files with plain pixels', async () => {
   const { read } = await import('three/addons/libs/ktx-parse.module.js'), { ZSTDDecoder } = await import('three/addons/libs/zstddec.module.js')
