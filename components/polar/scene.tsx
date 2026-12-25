@@ -5,7 +5,7 @@ import { ThemeLighting } from './theme-lighting'
 import { celestial } from './celestial'
 import { skyUniforms } from './sky-motion'
 import { bakeSkyLattice } from './sky-lattice'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Canvas, events, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -25,6 +25,13 @@ import { advanceJourney, forwardAtBoundary, reverseAtBoundary } from './journey-
 import { portfolioAudio } from './audio-engine'
 import { glitchEnvelope } from './glitch-motion'
 import { ease, range, curtainHeight, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
+
+// By default every wheel notch also tests each triangle under the pointer. No
+// object here listens for the wheel, so scrolling must not pay for that.
+const pointerEvents: typeof events = store => {
+  const manager = events(store), { onWheel: _, ...handlers } = manager.handlers!
+  return { ...manager, handlers: handlers as typeof manager.handlers }
+}
 
 type Motion = { fast: number; slow: number }
 const Crystal = lazy(() => import('./crystal').then(module => ({ default: module.Crystal })))
@@ -476,7 +483,7 @@ export default function App3D({ onReady, onLoading, reducedMotion, journey }: { 
   // The scene is drawn into the composer's own depth-tested HDR buffer; only a
   // full-screen triangle ever reaches the canvas. Multisampling, depth and
   // stencil storage there cost memory and a resolve per frame and change no pixel.
-  return <Canvas key={recovery} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'}>
+  return <Canvas key={recovery} events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'}>
     <color attach="background" args={['#a0a5b1']} />
     <ContextRecovery recover={recover} />
     <FrameBudget reduced={reducedMotion} />
