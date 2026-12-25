@@ -211,8 +211,7 @@ export function PolarExperience() {
     <CrystalReadout />
     <CrystalReadout kind="projects" />
     <CrystalReadout kind="about" />
-    <SocialControls />
-    <div className="crystal-atmosphere" aria-hidden="true"><span>DESIGN / ENGINEERING</span><span>01 / SYSTEMS</span></div>
+    <SocialControls ready={ready} />
     <header className="identity">
       <h1><Wordmark reducedMotion={reducedMotion} /></h1>
       <p className="role">// Software Engineer</p>
@@ -230,6 +229,8 @@ export function PolarExperience() {
         <span>Sound: {audioState.blocked ? 'Enable' : audioState.loading && !sound ? 'Loading' : sound ? 'On' : 'Off'}</span>
       </button>
     </footer>
+    {/* After the header and buttons: over a separate layer they would each need one too. */}
+    <div className="crystal-atmosphere" aria-hidden="true"><span>DESIGN / ENGINEERING</span><span>01 / SYSTEMS</span></div>
     <span className="sr-only" role="status">{audioState.failed ? 'Some sounds could not load. Toggle sound to retry.' : audioState.blocked ? 'Your browser requires a click or tap to start sound.' : ''}</span>
     <div id="loader" data-ready={ready} role="status" aria-live="polite" aria-label={ready ? 'Scene ready' : 'Preparing the landscape'}>
       <span className="loader-name">TUAHA SHAIKH</span><span className="ascii" aria-hidden="true">---===+++===---</span><span className="loader-caption">ASSEMBLING A SMALL WORLD</span>
