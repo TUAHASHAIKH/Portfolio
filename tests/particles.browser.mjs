@@ -67,14 +67,14 @@ try{
  for(let i=0;i<150;i++){await wait(200);if(await b.evaluate('particleAudit.draws>30'))break}
  assert((await b.evaluate('particleAudit.draws'))>30,'Particle simulation must run')
  const sample=async(emptyFlow=false)=>{
-  await b.evaluate('particleAudit.flow=null;particleAudit.particles=null;particleAudit.request=true')
-  if(emptyFlow){
-   assert.equal(await b.evaluate('particleAudit.flowDraws'),0,'Untouched fluid performs no GPU passes')
-   // The cleared field is asleep; sample the actual particle buffer without
-   // waiting for a fluid draw that should never be submitted.
-   await b.evaluate('particleAudit.flow=Array(128*4).fill(0)')
+  const passes=await b.evaluate('particleAudit.flow=null;particleAudit.particles=null;particleAudit.request=true;particleAudit.flowDraws')
+  if(emptyFlow)assert.equal(passes,0,'Untouched fluid performs no GPU passes')
+  for(let i=0;i<100;i++){
+   await wait(50);if(!(await b.evaluate('particleAudit.request')))break
+   // A fluid at rest submits no passes and its field is zero. Sample the actual
+   // particle buffer without waiting for a draw that should never be submitted.
+   if(i===10&&await b.evaluate('particleAudit.flowDraws')===passes)await b.evaluate('particleAudit.flow=Array(128*4).fill(0)')
   }
-  for(let i=0;i<100;i++){await wait(50);if(!(await b.evaluate('particleAudit.request')))break}
   const data=await b.evaluate('({flow:particleAudit.flow,particles:particleAudit.particles,surface:particleAudit.surface})')
   assert(data.flow&&data.particles,'Both GPU fields must be readable')
   assert([...data.flow,...data.particles].every(Number.isFinite),'Simulation must stay finite')
@@ -83,6 +83,8 @@ try{
  }
  const idle=await sample(true)
  await b.capture('particles-volume-idle')
+ // Until the scene has travelled on to the contact chamber, it ignores the pointer.
+ for(let i=0;i<150;i++){if(await b.evaluate('document.querySelector("#app")?.dataset.contactInteractive')==='true')break;await wait(100)}
  await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:380,y:400})
  for(let i=1;i<=24;i++){await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:380+i*22,y:400+Math.sin(i/3)*90});await wait(25)}
  const stroke=await sample();await b.capture('particles-fluid-stroke')
