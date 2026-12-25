@@ -9,7 +9,8 @@ import { loadRingAssets, type RingAssets } from './ring-assets'
 import { ringJourney } from './ring-journey'
 import { makeRingMaterials } from './ring-materials'
 import { SocialParticles } from './social-particles'
-import { compileForTarget } from './shader-preparation'
+import { ParticleSimulation } from './particle-simulation'
+import { inTurn, prepareSection } from './shader-preparation'
 import { drawnRatio } from './resolution'
 
 export function Rings(props: { journey: React.RefObject<Journey>; noise: THREE.Texture; reduced: boolean }) {
@@ -35,12 +36,8 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
   const floor = useRef<THREE.Mesh>(null), core = useRef<THREE.Points>(null), tunnel = useRef<THREE.Mesh>(null)
   const clock = useRef(0)
   const materials = useMemo(() => makeRingMaterials(assets,noise),[assets,noise])
-  const materialLifetime = useMemo(() => ({users:0,preparation:Promise.resolve()}),[materials])
-  const simulationReady = useMemo(() => {
-    let resolve!: () => void
-    const promise = new Promise<void>(ready => { resolve = ready })
-    return { promise, resolve }
-  }, [assets])
+  const simulation = useMemo(() => new ParticleSimulation(assets.shapes,assets.volumes),[assets])
+  const lifetime = useMemo(() => ({users:0,preparation:Promise.resolve()}),[materials,simulation])
   const view = useMemo(() => ({ camera:new THREE.PerspectiveCamera(22,1,.02,100), target:new THREE.Vector3(), upright:new THREE.Vector3(0,1,0), scale:new THREE.Matrix4() }),[])
   useEffect(()=>{
     scene.userData.ringBlue=assets.blue;scene.userData.ringScroll=assets.scroll
@@ -55,25 +52,25 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     warmScene.add(copy)
     const warmCamera=new THREE.PerspectiveCamera(30,1,.01,100)
     warmCamera.position.set(0,2,-2);warmCamera.lookAt(0,-3,0)
-    const target=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
+    const stopped=()=>cancelled
+    // The final image pass, not this scene, reads the last two (see post-pipeline.ts).
+    const { outerMap,outerGlow,innerMap,innerGlow,floorMap,clouds,triangles,volumes,blue,scroll }=assets
+    const uploads=[outerMap,outerGlow,innerMap,innerGlow,floorMap,clouds,triangles,...volumes,...simulation.sources,blue,scroll].map(texture=>()=>gl.initTexture(texture))
     // Upload every ring, floor and particle shader before entering the passage.
-    materialLifetime.preparation=Promise.all([compileForTarget(gl,warmScene,warmCamera,target),simulationReady.promise]).then(()=>{
+    lifetime.preparation=Promise.all([simulation.compile(gl),prepareSection(gl,warmScene,warmCamera,uploads,stopped)]).then(()=>inTurn(simulation.rehearsal(gl),stopped)).then(()=>{
       if(cancelled)return
-      // The final image pass, not this scene, reads these two (see post-pipeline.ts).
-      gl.initTexture(assets.blue);gl.initTexture(assets.scroll)
-      const previous=gl.getRenderTarget()
-      for(const material of materials.materials)material.visible=true
-      try{gl.setRenderTarget(target);gl.render(warmScene,warmCamera)}
-      finally{gl.setRenderTarget(previous);target.dispose()}
+      simulation.clear()
       gl.domElement.closest('#app')?.setAttribute('data-rings-ready','true')
       invalidate()
     }).catch(error=>{if(!cancelled)console.error('Ring shader preparation:',error)})
-    return ()=>{cancelled=true;target.dispose()}
-  },[assets,gl,materialLifetime,invalidate,simulationReady])
+    return ()=>{cancelled=true}
+  },[assets,gl,lifetime,invalidate,simulation])
   useEffect(()=>{
-    materialLifetime.users++
-    return()=>{materialLifetime.users--;void materialLifetime.preparation.then(()=>{if(materialLifetime.users===0)materials.dispose()})}
-  },[materials,materialLifetime])
+    // Strict Mode replays effects using the same materials. Do not delete shader
+    // programs while compileAsync is still polling them, or while replay uses them.
+    lifetime.users++
+    return()=>{lifetime.users--;void lifetime.preparation.then(()=>{if(lifetime.users===0){materials.dispose();simulation.dispose()}})}
+  },[materials,simulation,lifetime])
   useFrame((state,delta)=>{
     const travel=ringJourney(journey.current.value)
     if(!root.current)return
@@ -151,7 +148,7 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     <mesh ref={tunnel} material={materials.tunnel} position={[0,-3.5,0]} renderOrder={10} raycast={()=>{}}><cylinderGeometry args={[1.3,1.3,9,48,1,true]} /></mesh>
     <mesh ref={floor} name="ring-disc" geometry={assets.floor} material={materials.floor} position={[0,-10.19,0]} scale={.73} rotation={[0,Math.PI,0]} renderOrder={9} frustumCulled={false} raycast={()=>{}} />
     <points ref={core} name="ring-particle-core" geometry={assets.core} material={materials.core} position={[0,-9.785,0]} renderOrder={10} frustumCulled={false} raycast={()=>{}} />
-    <SocialParticles core={core} shapes={assets.shapes} volumes={assets.volumes} material={materials.core} journey={journey} reduced={reduced} virtual={view.camera} onPrepared={simulationReady.resolve} />
+    <SocialParticles core={core} field={simulation} material={materials.core} journey={journey} reduced={reduced} virtual={view.camera} />
     <mesh material={materials.halo} position={[0,-9.405,0]} rotation={[-Math.PI/2,0,0]} scale={.57} renderOrder={11} raycast={()=>{}}><planeGeometry args={[1,1]} /></mesh>
     <mesh material={materials.chamberField} position={[0,-9.9,0]} renderOrder={11} raycast={()=>{}}><cylinderGeometry args={[.38,.38,1.5,48,1,true]} /></mesh>
   </group>

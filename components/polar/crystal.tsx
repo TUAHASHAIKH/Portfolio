@@ -16,7 +16,7 @@ import { CrystalPlexus } from './crystal-plexus'
 import { CrystalAnnotations } from './crystal-annotations'
 import { detailPose } from './detail-motion'
 import { portfolioAudio } from './audio-engine'
-import { compileForTarget } from './shader-preparation'
+import { prepareSection } from './shader-preparation'
 import { drawnRatio } from './resolution'
 
 // Copy one capture, depth included, into another of the same size and format.
@@ -149,22 +149,17 @@ function CrystalView({ assets, journey, reduced }: { assets: CrystalAssets; jour
     const backdrop=new THREE.Mesh(plane,materials.background)
     backdrop.position.z=-10
     warmScene.add(backdrop)
-    const target=new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
+    const textures=[assets.grade,assets.mist,assets.triangles,assets.advect,assets.coreMap,assets.environment,...surfaces.flatMap(({normal,roughness})=>[normal,roughness])]
+    const uploads=[()=>{gl.initRenderTarget(buffer);gl.initRenderTarget(backBuffer)},...textures.map(texture=>()=>gl.initTexture(texture))]
     // Compile both permanent face variants before either is needed on scroll.
-    // A tiny offscreen draw also uploads their textures and initializes the buffers.
-    materialLifetime.preparation=compileForTarget(gl,warmScene,warmCamera,target).then(()=>{
+    materialLifetime.preparation=prepareSection(gl,warmScene,warmCamera,uploads,()=>cancelled).then(()=>{
       if(cancelled)return
-      const previous=gl.getRenderTarget()
-      try{
-        gl.initRenderTarget(buffer);gl.initRenderTarget(backBuffer)
-        gl.setRenderTarget(target);gl.render(warmScene,warmCamera)
-      }finally{gl.setRenderTarget(previous);target.dispose();plane.dispose()}
       gl.domElement.closest('#app')?.setAttribute('data-crystal-ready','true')
       window.dispatchEvent(new Event('portfolio:crystal-ready'))
       invalidate()
-    }).catch(error=>{if(!cancelled)console.error('Crystal shader preparation:',error)})
-    return ()=>{cancelled=true;target.dispose();plane.dispose()}
-  },[gl,assets,buffer,backBuffer,materials,materialLifetime,invalidate])
+    }).catch(error=>{if(!cancelled)console.error('Crystal shader preparation:',error)}).finally(()=>plane.dispose())
+    return ()=>{cancelled=true}
+  },[gl,assets,surfaces,buffer,backBuffer,materials,materialLifetime,invalidate])
   useFrame(({ gl, scene, camera }) => {
     if (!rig.current?.visible) return
     camera.updateMatrixWorld()

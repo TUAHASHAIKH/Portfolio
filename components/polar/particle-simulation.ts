@@ -7,7 +7,7 @@ import { compileForTarget } from './shader-preparation'
 // impart momentum; surface attraction and drag reform the selected shape.
 export class ParticleSimulation {
   private targets: THREE.WebGLRenderTarget[]
-  private sources: THREE.DataTexture[]
+  readonly sources: THREE.DataTexture[]
   private scene=new THREE.Scene()
   private camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1)
   private quad=new THREE.PlaneGeometry(2,2)
@@ -76,14 +76,12 @@ export class ParticleSimulation {
   get distanceScale(){return this.material.uniforms.distanceScale.value as number}
   get position(){return this.targets[this.current].textures[0]}
   get velocity(){return this.targets[this.current].textures[1]}
-  async prepare(renderer:THREE.WebGLRenderer){
-    await Promise.all([compileForTarget(renderer,this.scene,this.camera,this.targets[0]),this.flow.prepare(renderer)])
-    // Upload both MRT buffers and every shape while the previous scene is
-    // still on screen, not on the first scrolling frame inside the passage.
-    for(const texture of [...this.volumes,...this.sources])renderer.initTexture(texture)
+  // Built, then run once into each of its two buffers while the previous scene is
+  // still on screen, not on the first scrolling frame inside the passage.
+  compile(renderer:THREE.WebGLRenderer){return Promise.all([compileForTarget(renderer,this.scene,this.camera,this.targets[0]),this.flow.prepare(renderer)])}
+  rehearsal(renderer:THREE.WebGLRenderer){
     const weights=new THREE.Vector4(1,0,0,0),pointer=new THREE.Vector2(10,10)
-    for(let index=0;index<2;index++)this.update(renderer,0,weights,pointer,pointer,false,0)
-    this.clear()
+    return [0,1].map(()=>()=>this.update(renderer,0,weights,pointer,pointer,false,0))
   }
   clear(){this.initialized=false;this.transitionTime=0;this.flow.clear()}
   transition(){this.transitionTime=.5;this.material.uniforms.volumeRotation.value=Math.PI*1.5}
