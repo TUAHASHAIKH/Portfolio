@@ -8,9 +8,12 @@ type Link = { from: number; to: number; progress: number; leaving: boolean }
 const random = (index: number) => THREE.MathUtils.euclideanModulo(Math.sin(index*127.1+19.7)*43758.5453,1)
 
 export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; radius: number; active?: RefObject<THREE.Group|null> }) {
-  const time=useRef(0), links=useRef<Link[]>([]), epoch=useRef(-1)
+  const time=useRef(0), links=useRef<Link[]>([]), epoch=useRef(-1), lines=useRef<THREE.LineSegments>(null)
+  const view=useMemo(()=>({frustum:new THREE.Frustum(),projection:new THREE.Matrix4()}),[])
   const resources=useMemo(()=>{
     const geometry=new THREE.BufferGeometry()
+    // Everywhere the points below can get to, so that three knows when none is in view.
+    geometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(),Math.hypot(radius+.16,1.52))
     geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(512*3),3))
     geometry.setAttribute('visibility',new THREE.BufferAttribute(new Float32Array(512),1))
     const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
@@ -25,7 +28,7 @@ export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; r
     return {geometry,material,points}
   },[radius])
   useEffect(()=>()=>{resources.geometry.dispose();resources.material.dispose()},[resources])
-  useFrame((_,frameDelta)=>{
+  useFrame(({camera},frameDelta)=>{
     if(active?.current && !active.current.visible)return
     const delta=Math.min(frameDelta,.1)
     if(!reduced)time.current+=delta
@@ -63,6 +66,10 @@ export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; r
       const target=current.some(link=>(link.from===index||link.to===index)&&!link.leaving)?1:0
       point.shown=reduced?target:THREE.MathUtils.damp(point.shown,target,8,delta)
     })
+    // Off the screen the lines keep drifting, but the graphics chip need not hear of it.
+    camera.updateMatrixWorld()
+    view.frustum.setFromProjectionMatrix(view.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    if(!lines.current || !view.frustum.intersectsObject(lines.current))return
     const positions=geometry.getAttribute('position') as THREE.BufferAttribute, visibility=geometry.getAttribute('visibility') as THREE.BufferAttribute
     let vertex=0
     const write=(x:number,y:number,z:number,light:number)=>{positions.setXYZ(vertex,x,y,z);visibility.setX(vertex,light);vertex++}
@@ -75,6 +82,7 @@ export function CrystalPlexus({ reduced, radius, active }: { reduced: boolean; r
       write(a.x,a.y,a.z,light);write(THREE.MathUtils.lerp(a.x,b.x,link.progress),THREE.MathUtils.lerp(a.y,b.y,link.progress),THREE.MathUtils.lerp(a.z,b.z,link.progress),light)
     })
     geometry.setDrawRange(0,vertex);positions.needsUpdate=true;visibility.needsUpdate=true
-  })
-  return <lineSegments name="crystal-dynamic-plexus" geometry={resources.geometry} material={resources.material} frustumCulled={false} raycast={()=>{}} renderOrder={16}/>
+  // Once every position for this frame is settled, and before the ice captures it.
+  },.19)
+  return <lineSegments ref={lines} name="crystal-dynamic-plexus" geometry={resources.geometry} material={resources.material} raycast={()=>{}} renderOrder={16}/>
 }
