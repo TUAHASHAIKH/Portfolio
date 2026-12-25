@@ -4,6 +4,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import * as THREE from 'three'
 import { crystalJourney, type CrystalKind, type Journey } from './journey'
+import { readings } from './crystal-readout'
 
 /** Keep the label leaders attached to the rotating ice rather than fixed screen coordinates. */
 export function CrystalAnnotations({ crystal, bounds, kind = 'skills', journey }: { crystal: RefObject<THREE.Group|null>; bounds: THREE.Box3; kind?: CrystalKind; journey: RefObject<Journey> }) {
@@ -34,6 +35,7 @@ export function CrystalAnnotations({ crystal, bounds, kind = 'skills', journey }
     if(!crystal.current?.visible || !elements.current)return
     const visibility=crystalJourney(journey.current.value)
     if(visibility[`${kind}Opacity`]===0)return
+    readings[kind]?.()
     const el=elements.current, scale=Math.min(size.width/1440,size.height/806), margin=14
     const dimensions=metrics.current
     const place=(label:HTMLElement,x:number,y:number)=>{

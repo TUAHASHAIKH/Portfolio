@@ -10,6 +10,10 @@ const readouts = {
   about: { title:'About Me', index:'03', temperature:-5, phase:-.87 },
 }
 
+// Refreshes a crystal's temperature. The frame that moves its label asks for it, so
+// readings nobody can see do not keep waking the page.
+export const readings: Partial<Record<CrystalKind, () => void>> = {}
+
 export function CrystalReadout({ kind = 'skills' }: { kind?: CrystalKind }) {
   const {title,index,temperature:baseTemperature,phase}=readouts[kind]
   const temperature = useRef<HTMLSpanElement>(null)
@@ -21,18 +25,19 @@ export function CrystalReadout({ kind = 'skills' }: { kind?: CrystalKind }) {
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
     const started = performance.now()
-    const update = () => {
-      if (document.hidden || document.querySelector('#app')?.getAttribute('data-active-crystal') !== kind) return
-      const time = preference.matches ? 0 : (performance.now()-started)/1000
+    let last = -Infinity
+    readings[kind] = () => {
+      const now = performance.now()
+      if (now-last < 100) return
+      last = now
+      const time = preference.matches ? 0 : (now-started)/1000
       const degrees = baseTemperature+Math.sin(time*.05+phase)*2
       const fahrenheit=(degrees*1.8+32).toFixed(2)
       const centigrade=`${degrees<0?'-':'+'}${Math.abs(degrees).toFixed(2).padStart(5,'0')}`
       if (temperature.current && temperature.current.textContent!==fahrenheit) temperature.current.textContent=fahrenheit
       if (celsius.current && celsius.current.textContent!==centigrade) celsius.current.textContent=centigrade
     }
-    update()
-    const timer = window.setInterval(update,100)
-    return () => window.clearInterval(timer)
+    return () => { delete readings[kind] }
   }, [baseTemperature,phase,kind])
   return <section className="crystal-readout" data-crystal={kind} aria-label={`Portfolio crystal: ${kind}`}>
     <svg className="crystal-leaders" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
