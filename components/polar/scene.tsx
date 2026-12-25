@@ -507,7 +507,10 @@ export default function App3D({ onReady, onLoading, reducedMotion, journey }: { 
   // The scene is drawn into the composer's own depth-tested HDR buffer; only a
   // full-screen triangle ever reaches the canvas. Multisampling, depth and
   // stencil storage there cost memory and a resolve per frame and change no pixel.
-  return <Canvas key={recovery} events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'}>
+  return <Canvas key={recovery} events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'} onCreated={({ gl }) => {
+    // Asking every new shader for its messages waits for the graphics chip three times.
+    gl.debug.checkShaderErrors = process.env.NODE_ENV !== 'production'
+  }}>
     <color attach="background" args={['#a0a5b1']} />
     <ContextRecovery recover={recover} />
     <DisplayClock />
