@@ -25,6 +25,7 @@ import { ringJourney } from './ring-journey'
 import { advanceJourney, forwardAtBoundary, reverseAtBoundary } from './journey-motion'
 import { portfolioAudio } from './audio-engine'
 import { socialMasks } from './social-links'
+import { rehearseParticles } from './particle-simulation'
 import { glitchEnvelope } from './glitch-motion'
 import { ease, range, curtainHeight, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
 
@@ -483,6 +484,7 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
   // Initialize the GPU assets once per renderer, independently of overlay state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl])
+  useEffect(() => rehearseParticles(gl), [gl])
   if (failed) return <Html center><p className="scene-error">The landscape could not load. Please refresh.</p></Html>
   return assets && <World assets={assets} onReady={onReady} reduced={reduced} journey={journey} />
 }

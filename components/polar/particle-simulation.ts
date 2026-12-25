@@ -3,6 +3,19 @@ import { ParticleFlow } from './particle-flow'
 import { particleNoise } from './particle-noise'
 import { compileForTarget } from './shader-preparation'
 
+// Direct3D builds a shader with two outputs a second time when it first draws, and
+// nothing on screen can move until that is done. A handful of grains gets it over with
+// behind the loading screen. While they exist, three hands their shader on to the rest.
+export function rehearseParticles(renderer: THREE.WebGLRenderer) {
+  const volume=new THREE.Data3DTexture(new Uint8Array(4),1,1,1)
+  volume.needsUpdate=true
+  const simulation=new ParticleSimulation(Array.from({length:4},()=>new Float32Array(256*4)),[volume])
+  let ended=false
+  const rehearsed=simulation.compile(renderer).then(()=>{if(!ended)for(const step of simulation.rehearsal(renderer))step()})
+    .catch(error=>console.error('Particle rehearsal:',error))
+  return()=>{ended=true;void rehearsed.then(()=>{simulation.dispose();volume.dispose()})}
+}
+
 // Each grain has its own persistent position and velocity. Pointer strokes
 // impart momentum; surface attraction and drag reform the selected shape.
 export class ParticleSimulation {
