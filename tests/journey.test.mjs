@@ -372,6 +372,24 @@ test('the worker creates complete, finite particle targets for all three social 
   context.self.onmessage({data:{data,size,masks:[mask,mask,mask]}})
   assert(result.positions.length>0)
   assert.equal(result.social.length,3)
+  const grains=result.positions.length/3,rows=Math.ceil(grains/256),texels=new Set()
+  assert.equal(result.particleUv.length,grains*2)
+  for(let i=0;i<grains;i++){
+    const x=Math.floor(result.particleUv[i*2]*256),y=Math.floor(result.particleUv[i*2+1]*rows)
+    assert(x>=0&&x<256&&y>=0&&y<rows)
+    texels.add(y*256+x)
+  }
+  assert.equal(texels.size,grains,'Every grain has a texel of its own')
+  assert.equal(result.images.length,4);
+  [result,...result.social].forEach((shape,index)=>{
+    const image=result.images[index]
+    assert.equal(image.length,256*rows*4)
+    for(const i of [0,255,256,grains-1])assert.deepEqual([...image.slice(i*4,i*4+4)],[...shape.positions.slice(i*3,i*3+3),1])
+  })
+  const { center:middle,radius }=result.bounds
+  let farthest=0
+  for(let i=0;i<grains;i++)farthest=Math.max(farthest,Math.hypot(result.positions[i*3]-middle[0],result.positions[i*3+1]-middle[1],result.positions[i*3+2]-middle[2]))
+  assert(Math.abs(farthest-radius)<1e-6)
   for(const target of result.social){
     assert.equal(target.positions.length,result.positions.length)
     assert.equal(target.normals.length,result.normals.length)

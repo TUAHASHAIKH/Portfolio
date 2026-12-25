@@ -9,11 +9,11 @@ import { ParticleSimulation } from './particle-simulation'
 import { SOCIAL_LINKS,socialIndex } from './social-links'
 import { portfolioAudio } from './audio-engine'
 
-export function SocialParticles({core,geometry,volumes,material,journey,reduced,virtual,onPrepared}:{core:React.RefObject<THREE.Points|null>;geometry:THREE.BufferGeometry;volumes:THREE.Texture[];material:THREE.ShaderMaterial;journey:React.RefObject<Journey>;reduced:boolean;virtual:THREE.PerspectiveCamera;onPrepared:()=>void}){
+export function SocialParticles({core,shapes,volumes,material,journey,reduced,virtual,onPrepared}:{core:React.RefObject<THREE.Points|null>;shapes:Float32Array<ArrayBuffer>[];volumes:THREE.Texture[];material:THREE.ShaderMaterial;journey:React.RefObject<Journey>;reduced:boolean;virtual:THREE.PerspectiveCamera;onPrepared:()=>void}){
   const {gl}=useThree()
   const plane=useRef<THREE.Mesh>(null)
   const selected=useRef(0),active=useRef(false),wasReduced=useRef(reduced)
-  const field=useMemo(()=>new ParticleSimulation(geometry,volumes),[geometry,volumes])
+  const field=useMemo(()=>new ParticleSimulation(shapes,volumes),[shapes,volumes])
   const fieldLifetime=useMemo(()=>({users:0}),[field])
   const pointer=useMemo(()=>({brush:new THREE.Vector2(10,10),last:new THREE.Vector2(10,10),velocity:new THREE.Vector2(),initialized:false,lastMove:0}),[])
   const weights=useMemo(()=>new THREE.Vector4(1,0,0,0),[])

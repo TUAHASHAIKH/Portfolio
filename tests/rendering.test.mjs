@@ -167,22 +167,12 @@ test('shader preparation uses the HDR destination and restores it before awaitin
   assert.equal(current,screen)
 })
 
-test('all 150,000 contact grains fit compact buffers with unique texel centers', () => {
-  const geometry=new THREE.BufferGeometry(),count=150000
-  for(const name of ['position','socialPosition1','socialPosition2','socialPosition3'])geometry.setAttribute(name,new THREE.BufferAttribute(new Float32Array(count*3),3))
-  const volume=new THREE.Texture()
-  const simulation=new ParticleSimulation(geometry,[volume])
+test('the simulation keeps all 150,000 contact grains in buffers of the size their images have', () => {
+  const volume=new THREE.Texture(),image=new Float32Array(256*586*4)
+  const simulation=new ParticleSimulation([image,image,image,image],[volume])
   assert.equal(simulation.position.image.width,256)
   assert.equal(simulation.position.image.height,586)
-  const uv=geometry.getAttribute('particleUv'),seen=new Set()
-  assert.equal(uv.count,count)
-  for(let i=0;i<count;i++) {
-    const x=Math.floor(uv.getX(i)*256),y=Math.floor(uv.getY(i)*586)
-    assert(x>=0&&x<256&&y>=0&&y<586)
-    seen.add(y*256+x)
-  }
-  assert.equal(seen.size,count)
-  simulation.dispose();volume.dispose();geometry.dispose()
+  simulation.dispose();volume.dispose()
 })
 
 // A 60 Hz screen fed by a device whose GPU time grows with the pixels it draws.

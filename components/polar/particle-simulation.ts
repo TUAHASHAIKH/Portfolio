@@ -17,20 +17,16 @@ export class ParticleSimulation {
   private flow=new ParticleFlow()
   private aspect=1
   private transitionTime=0
-  constructor(geometry:THREE.BufferGeometry,private volumes:THREE.Texture[]){
+  // Each shape holds the resting place of every grain, one texel each (see ring-core.js).
+  constructor(shapes:Float32Array<ArrayBuffer>[],private volumes:THREE.Texture[]){
     // WebGL2 float targets do not require power-of-two dimensions. Pack every
     // grain without simulating 112,144 empty pixels on each contact frame.
-    const count=geometry.getAttribute('position').count,width=256,height=Math.max(1,Math.ceil(count/width))
+    const width=256,height=shapes[0].length/width/4
     this.targets=[0,1].map(()=>new THREE.WebGLRenderTarget(width,height,{count:2,type:THREE.FloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter}))
-    this.sources=['position','socialPosition1','socialPosition2','socialPosition3'].map(name=>{
-      const attribute=geometry.getAttribute(name),data=new Float32Array(width*height*4)
-      for(let i=0;i<count;i++){data[i*4]=attribute.getX(i);data[i*4+1]=attribute.getY(i);data[i*4+2]=attribute.getZ(i);data[i*4+3]=1}
+    this.sources=shapes.map(data=>{
       const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType)
       texture.needsUpdate=true;return texture
     })
-    const uv=new Float32Array(count*2)
-    for(let i=0;i<count;i++){uv[i*2]=(i%width+.5)/width;uv[i*2+1]=(Math.floor(i/width)+.5)/height}
-    geometry.setAttribute('particleUv',new THREE.BufferAttribute(uv,2))
     this.material=new THREE.ShaderMaterial({
       glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
       uniforms:{previousPosition:{value:this.position},previousVelocity:{value:this.velocity},shape0:{value:this.sources[0]},shape1:{value:this.sources[1]},shape2:{value:this.sources[2]},shape3:{value:this.sources[3]},weights:{value:new THREE.Vector4(1,0,0,0)},viewBasis:{value:new THREE.Matrix3()},projection:{value:new THREE.Matrix4()},volume:{value:volumes[0]},distanceScale:{value:2},flow:{value:null},screenLift:{value:0},volumeRotation:{value:0},delta:{value:0},time:{value:0},resetState:{value:1},additionalNoise:{value:0},interaction:{value:1}},

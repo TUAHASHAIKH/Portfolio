@@ -10,8 +10,8 @@ export type RingAssets = Awaited<ReturnType<typeof loadRingAssets>>
 export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
   const { draco, ktx, loadPacked, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
-  let worker: Worker | undefined
-  const dispose = () => { worker?.terminate(); resources.forEach(item => item.dispose()); release() }
+  let worker: Worker | undefined, disposed = false
+  const dispose = () => { disposed = true; worker?.terminate(); resources.forEach(item => item.dispose()); release() }
   async function geometry(name: string, attributes: string[]) {
     const response = await fetch(`/scene/geometry/${name}.drc`)
     if (!response.ok) throw new Error(`Could not load ${name}`)
@@ -31,44 +31,51 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
     result.needsUpdate = true; resources.push(result)
     return result
   }
-  try {
-    const [outer, inner, plasma, floor, outerMap, outerGlow, innerMap, innerGlow, floorMap, clouds, triangles, volume, blue, scroll] = await Promise.all([
-      geometry('ring-shattered-outer', ['position','normal','uv','centr','rand']),
-      geometry('ring-shattered-inner', ['position','normal','uv','centr','rand']),
-      geometry('ring-plasma', ['position','normal','uv']),
-      geometry('ring-floor', ['position','normal','uv','animationmask','iteration','glow']),
-      texture('ring_outer_color'), texture('ring_outer_glow'), texture('ring_inner_color'), texture('ring_inner_glow'),
-      texture('ring_floor_color'), texture('ring_clouds', true), texture('crystal_triangles', true), texture('ring_core_volume', false, true),
-      texture('ring_blue_noise',true,true),texture('ring_scroll_noise',true,true),
-    ])
+  // Its shapes take the longest, so it starts as soon as the sculpture is in.
+  async function particles(volume: THREE.Texture) {
+    if (disposed) throw new Error('Ring assets are no longer needed')
     const image = volume.image as { data: Uint8Array; width: number; height: number; depth: number }
     const data = image.data.slice()
     const masks = socialMasks()
     const volumes: THREE.Texture[] = [volume]
     worker = new Worker('/workers/ring-core.js')
-    const core = await new Promise<THREE.BufferGeometry>((resolve, reject) => {
+    const result = await new Promise<{ core: THREE.BufferGeometry; shapes: Float32Array<ArrayBuffer>[] }>((resolve, reject) => {
       worker!.onerror = event => reject(new Error(event.message))
       worker!.onmessage = event => {
-        const result = new THREE.BufferGeometry()
-        result.setAttribute('position', new THREE.BufferAttribute(event.data.positions, 3))
-        result.setAttribute('normal', new THREE.BufferAttribute(event.data.normals, 3))
+        const core = new THREE.BufferGeometry(), { center, radius } = event.data.bounds
+        core.setAttribute('position', new THREE.BufferAttribute(event.data.positions, 3))
+        core.setAttribute('normal', new THREE.BufferAttribute(event.data.normals, 3))
+        core.setAttribute('particleUv', new THREE.BufferAttribute(event.data.particleUv, 2))
+        core.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(center), radius)
         for(let index=0;index<masks.length;index++){
           const social=event.data.social[index]
-          result.setAttribute(`socialPosition${index+1}`,new THREE.BufferAttribute(social.positions,3))
-          result.setAttribute(`socialNormal${index+1}`,new THREE.BufferAttribute(social.normals,3))
+          core.setAttribute(`socialPosition${index+1}`,new THREE.BufferAttribute(social.positions,3))
+          core.setAttribute(`socialNormal${index+1}`,new THREE.BufferAttribute(social.normals,3))
           const texture=new THREE.Data3DTexture(social.volume,social.volumeSize,social.volumeSize,social.volumeSize)
           texture.format=THREE.RGBAFormat;texture.type=THREE.UnsignedByteType
           texture.minFilter=texture.magFilter=THREE.LinearFilter
           texture.userData.distanceScale=social.distanceScale
           texture.needsUpdate=true;volumes.push(texture);resources.push(texture)
         }
-        result.computeBoundingSphere(); resources.push(result)
-        resolve(result)
+        resources.push(core)
+        resolve({ core, shapes: event.data.images })
       }
       worker!.postMessage({ data, size: image.width, masks }, [data.buffer,...masks.map(mask=>mask.buffer)])
     })
     worker.terminate(); worker = undefined
+    return { ...result, volume, volumes }
+  }
+  try {
+    const [outer, inner, plasma, floor, outerMap, outerGlow, innerMap, innerGlow, floorMap, clouds, triangles, grains, blue, scroll] = await Promise.all([
+      geometry('ring-shattered-outer', ['position','normal','uv','centr','rand']),
+      geometry('ring-shattered-inner', ['position','normal','uv','centr','rand']),
+      geometry('ring-plasma', ['position','normal','uv']),
+      geometry('ring-floor', ['position','normal','uv','animationmask','iteration','glow']),
+      texture('ring_outer_color'), texture('ring_outer_glow'), texture('ring_inner_color'), texture('ring_inner_glow'),
+      texture('ring_floor_color'), texture('ring_clouds', true), texture('crystal_triangles', true), texture('ring_core_volume', false, true).then(particles),
+      texture('ring_blue_noise',true,true),texture('ring_scroll_noise',true,true),
+    ])
     release()
-    return { outer, inner, plasma, floor, outerMap, outerGlow, innerMap, innerGlow, floorMap, clouds, triangles, core, volume, volumes, blue, scroll, dispose }
+    return { outer, inner, plasma, floor, outerMap, outerGlow, innerMap, innerGlow, floorMap, clouds, triangles, ...grains, blue, scroll, dispose }
   } catch (error) { dispose(); throw error }
 }

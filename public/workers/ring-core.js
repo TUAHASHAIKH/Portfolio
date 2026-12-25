@@ -90,6 +90,30 @@ function socialVolume(mask) {
   return {volume,volumeSize:size,distanceScale,halfDepth}
 }
 
+// The simulation keeps every grain in one texel of images this wide.
+const COLUMNS = 256
+
+function grainImage(positions) {
+  const count = positions.length / 3, image = new Float32Array(COLUMNS * Math.ceil(count / COLUMNS) * 4)
+  for (let i = 0, from = 0, to = 0; i < count; i++, from += 3, to += 4) {
+    image[to] = positions[from]; image[to + 1] = positions[from + 1]; image[to + 2] = positions[from + 2]; image[to + 3] = 1
+  }
+  return image
+}
+
+// The middle orders this shape among the other transparent ones, as three would.
+function boundingSphere(positions) {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < positions.length; i++) {
+    const axis = i % 3
+    low[axis] = min(low[axis], positions[i]); high[axis] = max(high[axis], positions[i])
+  }
+  const [x, y, z] = low.map((value, axis) => (value + high[axis]) * .5)
+  let farthest = 0
+  for (let i = 0; i < positions.length; i += 3) farthest = max(farthest, (positions[i] - x) ** 2 + (positions[i + 1] - y) ** 2 + (positions[i + 2] - z) ** 2)
+  return { center: [x, y, z], radius: sqrt(farthest) }
+}
+
 self.onmessage = ({ data: { data, size, masks = [] } }) => {
   // Where the surface crosses the grid: a cell, times three, plus the axis it leaves by.
   const crossings = [], strides = [4, size * 4, size * size * 4]
@@ -163,5 +187,13 @@ self.onmessage = ({ data: { data, size, masks = [] } }) => {
     }
     return {positions,normals,...field}
   })
-  self.postMessage({ positions: p, normals: n, social }, [p.buffer, n.buffer,...social.flatMap(item=>[item.positions.buffer,item.normals.buffer,item.volume.buffer])])
+  // The page only has to pass these on. Working them out there held up a scroll.
+  const images = [p, ...social.map(item => item.positions)].map(grainImage)
+  const particleUv = new Float32Array(count * 2), rows = Math.ceil(count / COLUMNS)
+  for (let i = 0; i < count; i++) {
+    particleUv[i * 2] = (i % COLUMNS + .5) / COLUMNS
+    particleUv[i * 2 + 1] = (floor(i / COLUMNS) + .5) / rows
+  }
+  self.postMessage({ positions: p, normals: n, social, images, particleUv, bounds: boundingSphere(p) },
+    [p.buffer, n.buffer, particleUv.buffer, ...images.map(image => image.buffer), ...social.flatMap(item => [item.positions.buffer, item.normals.buffer, item.volume.buffer])])
 }
