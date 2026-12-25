@@ -25,7 +25,7 @@ function fillCrystalPit(geometry: THREE.BufferGeometry) {
 
 // This section loads independently, so an unavailable crystal never prevents the hero loading.
 export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, release } = acquireDecoders(renderer)
+  const { draco, ktx, loadPacked, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
   const dispose = () => { resources.forEach(item => item.dispose()); release() }
   async function geometry(name: string) {
@@ -46,8 +46,8 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     if (isCrystal) result.setAttribute('frostUv',result.getAttribute('uv1'))
     return result
   }
-  async function texture(name: string, color = false) {
-    const result = (await ktx.loadAsync(`/scene/textures/${name}.ktx2`)).clone()
+  async function texture(name: string, color = false, packed = false) {
+    const url = `/scene/textures/${name}.ktx2`, result = (await (packed ? loadPacked(url) : ktx.loadAsync(url))).clone()
     result.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace
     result.magFilter = THREE.LinearFilter
     result.minFilter = result.mipmaps.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
@@ -62,7 +62,7 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
       geometry('crystal'), geometry('crystal-core'), texture('crystal_normal'),
       texture('crystal_roughness'), texture('crystal_core', true),
       loadCrystalEnvironment(renderer).then(result => { resources.push(result); return result }),
-      texture('crystal_grade'), texture('crystal_mist'), texture('crystal_triangles', true),
+      texture('crystal_grade', false, true), texture('crystal_mist', false, true), texture('crystal_triangles', true),
       new THREE.TextureLoader().loadAsync('/scene/textures/crystal_advect.png').then(result => {
         result.colorSpace=THREE.NoColorSpace; result.wrapS=result.wrapT=THREE.RepeatWrapping; resources.push(result); return result
       }),

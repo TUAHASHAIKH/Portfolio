@@ -30,6 +30,25 @@ const { WIND_SWAY, windFlake } = await import(await load('wind-motion'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 const { makeIce } = await import(await load('crystal-ice'))
 
+test('textures unpacked away from the page are the same files with plain pixels', async () => {
+  const { read } = await import('three/addons/libs/ktx-parse.module.js'), { ZSTDDecoder } = await import('three/addons/libs/zstddec.module.js')
+  const own=new ZSTDDecoder(),worker=globalThis.self={}
+  await own.init()
+  try {
+    await import(await load('texture-worker'))
+    for(const name of ['grade','crystal_mist','ring_core_volume']) {
+      const packed=new Uint8Array(await readFile(new URL(`../public/scene/textures/${name}.ktx2`,import.meta.url))),before=read(packed)
+      const { file }=await new Promise(resolve=>{worker.postMessage=resolve;worker.onmessage({data:{id:1,packed:packed.slice().buffer}})})
+      const after=read(new Uint8Array(file)),{ levelData,uncompressedByteLength }=before.levels[0]
+      assert.equal(after.supercompressionScheme,0)
+      assert.deepEqual([after.vkFormat,after.pixelWidth,after.pixelHeight,after.pixelDepth],[before.vkFormat,before.pixelWidth,before.pixelHeight,before.pixelDepth])
+      assert.equal(Buffer.compare(after.levels[0].levelData,own.decode(levelData,uncompressedByteLength)),0,name)
+    }
+    const refused=await new Promise(resolve=>{worker.postMessage=resolve;worker.onmessage({data:{id:2,packed:new ArrayBuffer(200)}})})
+    assert(refused.error&&refused.id===2,'Anything else is handed back to the loader of three')
+  } finally { delete globalThis.self }
+})
+
 test('the ice finds its places in the shader of three and does not change its own program key', () => {
   const texture=new THREE.Texture()
   const ice=makeIce({side:THREE.BackSide,behind:texture,behindClear:texture,environment:texture,roughness:texture,normal:texture,triangles:texture,frost:{value:texture},tint:[1,1,1],tintStrength:.2,surfaceRoughness:1})

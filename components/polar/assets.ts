@@ -51,7 +51,7 @@ function separateIce(source: THREE.BufferGeometry): IcePiece[] {
 }
 
 export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, release } = acquireDecoders(renderer)
+  const { draco, ktx, loadPacked, release } = acquireDecoders(renderer)
   const geometries: THREE.BufferGeometry[] = [], textures: THREE.Texture[] = []
   async function geometry(name: string, ice = false, customAttributes?: string[]) {
     const response = await fetch(`/scene/geometry/${name}.drc`)
@@ -66,8 +66,8 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
     geometries.push(result)
     return result
   }
-  async function texture(name: string, data = false) {
-    const result = (await ktx.loadAsync(`/scene/textures/${name}.ktx2`)).clone()
+  async function texture(name: string, data = false, packed = false) {
+    const url = `/scene/textures/${name}.ktx2`, result = (await (packed ? loadPacked(url) : ktx.loadAsync(url))).clone()
     result.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace
     if (data) { result.magFilter = THREE.LinearFilter; result.minFilter = THREE.LinearFilter }
     result.needsUpdate = true
@@ -80,7 +80,7 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
     const [ice, ground, mountain, patch, closed, opened, groundMap, glow, terrainMap, mountainMap, grade, wind, introCage, introOutline, introParticles, numbers, introTriangles, introMosaic] = await Promise.all([
       geometry('igloo', true), geometry('ground'), geometry('mountain'), geometry('patch'),
       texture('igloo_color'), texture('igloo_exploded_color'), texture('ground_color'), texture('ground_glow'),
-      texture('terrain_color'), texture('mountain_color'), texture('grade', true), texture('wind_noise'),
+      texture('terrain_color'), texture('mountain_color'), texture('grade', true, true), texture('wind_noise'),
       geometry('intro-cage', false, ['position', 'color', 'centr']),
       geometry('intro-outline', false, ['position', 'color']),
       geometry('intro-particles', false, ['position', 'color']), texture('numbers', true),

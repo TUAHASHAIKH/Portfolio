@@ -8,7 +8,7 @@ export type RingAssets = Awaited<ReturnType<typeof loadRingAssets>>
 // Decode independently of the landing scene. One decoder worker keeps scrolling
 // responsive while these assets are prepared in the background.
 export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, release } = acquireDecoders(renderer)
+  const { draco, ktx, loadPacked, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
   let worker: Worker | undefined
   const dispose = () => { worker?.terminate(); resources.forEach(item => item.dispose()); release() }
@@ -25,8 +25,8 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
     return result
   }
   async function texture(name: string, repeat = false, data = false) {
-    const result = (await ktx.loadAsync(`/scene/textures/${name}.ktx2`)).clone()
-    result.colorSpace = data || name === 'ring_core_volume' ? THREE.NoColorSpace : THREE.SRGBColorSpace
+    const url = `/scene/textures/${name}.ktx2`, result = (await (data ? loadPacked(url) : ktx.loadAsync(url))).clone()
+    result.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace
     if (repeat) result.wrapS = result.wrapT = THREE.RepeatWrapping
     result.needsUpdate = true; resources.push(result)
     return result
@@ -38,7 +38,7 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
       geometry('ring-plasma', ['position','normal','uv']),
       geometry('ring-floor', ['position','normal','uv','animationmask','iteration','glow']),
       texture('ring_outer_color'), texture('ring_outer_glow'), texture('ring_inner_color'), texture('ring_inner_glow'),
-      texture('ring_floor_color'), texture('ring_clouds', true), texture('crystal_triangles', true), texture('ring_core_volume'),
+      texture('ring_floor_color'), texture('ring_clouds', true), texture('crystal_triangles', true), texture('ring_core_volume', false, true),
       texture('ring_blue_noise',true,true),texture('ring_scroll_noise',true,true),
     ])
     const image = volume.image as { data: Uint8Array; width: number; height: number; depth: number }
