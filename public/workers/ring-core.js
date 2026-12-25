@@ -2,198 +2,252 @@
 // from the render thread. Positions and normals stay on the GPU afterwards.
 // The passage cannot open before this is done, so nothing here is worked out
 // twice or thrown away: that would keep a quick visitor on a phone waiting.
-const { abs, cos, floor, imul, max, min, sign, sin, sqrt, PI } = Math
+//
+// Every inner loop is a small function of its own. Browsers translate a function
+// into fast code once it has been called often; one long loop, or a function made
+// anew for every icon, spends most of this single run in slow code instead.
+const { abs, ceil, cos, floor, hypot, imul, max, min, sign, sin, sqrt, PI } = Math, FAR = 1 / 0
+
+const ICON = 256, line = new Float64Array(ICON), nearest = new Float64Array(ICON)
+const sites = new Int32Array(ICON), edges = new Float64Array(ICON + 1)
+
+// Squared distances along one line, from those across it (Felzenszwalb's envelope).
+function transformLine() {
+  let k = 0
+  sites[0] = 0; edges[0] = -FAR; edges[1] = FAR
+  for (let q = 1; q < ICON; q++) {
+    let edge
+    do {
+      const p = sites[k]
+      edge = ((line[q] + q * q) - (line[p] + p * p)) / (2 * (q - p))
+      if (edge <= edges[k]) k--; else break
+    } while (k >= 0)
+    k++; sites[k] = q; edges[k] = edge; edges[k + 1] = FAR
+  }
+  k = 0
+  for (let q = 0; q < ICON; q++) {
+    while (edges[k + 1] < q) k++
+    const away = q - sites[k]
+    nearest[q] = away * away + line[sites[k]]
+  }
+}
+
+function transformRow(mask, filled, field, start) {
+  for (let x = 0; x < ICON; x++) line[x] = (mask[start + x] >= 128) === filled ? 0 : 1e10
+  transformLine()
+  for (let x = 0; x < ICON; x++) field[start + x] = nearest[x]
+}
+
+function transformColumn(field, output, x) {
+  for (let y = 0; y < ICON; y++) line[y] = field[y * ICON + x]
+  transformLine()
+  for (let y = 0; y < ICON; y++) output[y * ICON + x] = nearest[y]
+}
 
 // Squared Euclidean distance to the closest filled pixel, in linear time per
 // row/column. Using an actual distance field preserves holes and disconnected
 // pieces (the LinkedIn dot and WhatsApp handset) during surface attraction.
 function distanceTransform(mask, filled) {
-  const width=256,field=new Float32Array(width*width),output=new Float32Array(width*width)
-  const input=new Float64Array(width),result=new Float64Array(width)
-  const sites=new Int32Array(width),edges=new Float64Array(width+1)
-  const transform=()=>{
-    let k=0;sites[0]=0;edges[0]=-Infinity;edges[1]=Infinity
-    for(let q=1;q<width;q++){
-      let edge
-      do {
-        const p=sites[k]
-        edge=((input[q]+q*q)-(input[p]+p*p))/(2*(q-p))
-        if(edge<=edges[k])k--;else break
-      } while(k>=0)
-      k++;sites[k]=q;edges[k]=edge;edges[k+1]=Infinity
-    }
-    k=0
-    for(let q=0;q<width;q++){
-      while(edges[k+1]<q)k++
-      const away=q-sites[k]
-      result[q]=away*away+input[sites[k]]
-    }
-  }
-  for(let y=0;y<width;y++){
-    for(let x=0;x<width;x++)input[x]=(mask[y*width+x]>=128)===filled?0:1e10
-    transform();for(let x=0;x<width;x++)field[y*width+x]=result[x]
-  }
-  for(let x=0;x<width;x++){
-    for(let y=0;y<width;y++)input[y]=field[y*width+x]
-    transform();for(let y=0;y<width;y++)output[y*width+x]=result[y]
-  }
+  const field = new Float32Array(ICON * ICON), output = new Float32Array(ICON * ICON)
+  for (let y = 0; y < ICON; y++) transformRow(mask, filled, field, y * ICON)
+  for (let x = 0; x < ICON; x++) transformColumn(field, output, x)
   return output
 }
 
+function planarDistance(planar, x, y) {
+  const cx = (.5 - x / .43) * 256 - .5, cy = (.5 - y / .43) * 256 - .5
+  const px = max(0, min(255, cx)), py = max(0, min(255, cy))
+  const ix = floor(px), iy = floor(py), jx = min(255, ix + 1), jy = min(255, iy + 1)
+  const fx = px - ix, fy = py - iy, ox = cx - px, oy = cy - py
+  const top = planar[iy * 256 + ix] * (1 - fx) + planar[iy * 256 + jx] * fx
+  const bottom = planar[jy * 256 + ix] * (1 - fx) + planar[jy * 256 + jx] * fx
+  return top * (1 - fy) + bottom * fy + sqrt(ox * ox + oy * oy) * .43 / 256
+}
+
+const SIZE = 128, LAYER = SIZE * SIZE, DISTANCE_SCALE = .2, HALF_DEPTH = .025, ROUNDING = .004
+
+function distanceRow(plane, distances, from, to, depth, front) {
+  for (let x = 0; x < SIZE; x++) {
+    const edge = plane[from + x], nearer = edge > depth ? edge : depth
+    distances[to + x] = (nearer > 0 ? sqrt((edge > 0 ? edge * edge : 0) + front) : nearer) - ROUNDING
+  }
+}
+
+// Directions and distance of one row, and of its mirror image behind the middle.
+// Adding a half and dropping the fraction rounds like Math.round here.
+function volumeRow(distances, volume, i, m, up, down, back) {
+  const last = SIZE - 1, shade = 127.5 / DISTANCE_SCALE
+  for (let x = 0, o = i * 4; x < SIZE; x++, i++, o += 4, m += 4) {
+    const dx = distances[x < last ? i + 1 : i] - distances[x > 0 ? i - 1 : i]
+    const dy = distances[i + down] - distances[i + up]
+    const dz = distances[i + LAYER] - distances[i + back]
+    const scale = 127.5 / (sqrt(dx * dx + dy * dy + dz * dz) || 1)
+    const value = distances[i] * shade + 127.5
+    volume[o] = volume[m] = dx * scale + 128; volume[o + 1] = volume[m + 1] = dy * scale + 128
+    volume[o + 2] = dz * scale + 128; volume[m + 2] = -dz * scale + 128
+    volume[o + 3] = volume[m + 3] = (value > 255 ? 255 : value > 0 ? value : 0) + .5
+  }
+}
+
 function socialVolume(mask) {
-  const size=128,span=.65/1.2,step=span/size,halfDepth=.025,rounding=.004,distanceScale=.2
-  const toInside=distanceTransform(mask,true),toOutside=distanceTransform(mask,false)
-  const planar=new Float32Array(256*256)
-  for(let i=0;i<planar.length;i++){
-    const distance=sqrt(toInside[i])-sqrt(toOutside[i])
-    planar[i]=(distance-sign(distance)*.5)*.43/256
+  const span = .65 / 1.2, step = span / SIZE
+  const toInside = distanceTransform(mask, true), toOutside = distanceTransform(mask, false)
+  const planar = new Float32Array(ICON * ICON)
+  for (let i = 0; i < planar.length; i++) {
+    const distance = sqrt(toInside[i]) - sqrt(toOutside[i])
+    planar[i] = (distance - sign(distance) * .5) * .43 / 256
   }
-  const sample=(x,y)=>{
-    const cx=(.5-x/.43)*256-.5,cy=(.5-y/.43)*256-.5
-    const px=max(0,min(255,cx)),py=max(0,min(255,cy))
-    const ix=floor(px),iy=floor(py),jx=min(255,ix+1),jy=min(255,iy+1)
-    const fx=px-ix,fy=py-iy,ox=cx-px,oy=cy-py
-    const top=planar[iy*256+ix]*(1-fx)+planar[iy*256+jx]*fx
-    const bottom=planar[jy*256+ix]*(1-fx)+planar[jy*256+jx]*fx
-    return top*(1-fy)+bottom*fy+sqrt(ox*ox+oy*oy)*.43/256
-  }
-  const layer=size*size,plane=new Float32Array(layer),distances=new Float32Array(size**3)
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++)plane[y*size+x]=sample((x+.5)*step-span*.5,(y+.5)*step-span*.5)+rounding
+  const plane = new Float32Array(LAYER), distances = new Float32Array(SIZE ** 3)
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) plane[y * SIZE + x] = planarDistance(planar, (x + .5) * step - span * .5, (y + .5) * step - span * .5) + ROUNDING
   // An icon is as deep behind its middle as in front of it, so mirror the back.
-  for(let z=0,i=0;z<size/2;z++){
-    const depth=abs((z+.5)*step-span*.5)-(halfDepth-rounding),front=depth>0?depth*depth:0
-    for(let p=0;p<layer;p++,i++){
-      const edge=plane[p],nearest=edge>depth?edge:depth
-      distances[i]=(nearest>0?sqrt((edge>0?edge*edge:0)+front):nearest)-rounding
-    }
-    distances.copyWithin((size-1-z)*layer,z*layer,i)
+  for (let z = 0; z < SIZE / 2; z++) {
+    const depth = abs((z + .5) * step - span * .5) - (HALF_DEPTH - ROUNDING), front = depth > 0 ? depth * depth : 0, layer = z * LAYER
+    for (let row = 0; row < LAYER; row += SIZE) distanceRow(plane, distances, row, layer + row, depth, front)
+    distances.copyWithin((SIZE - 1 - z) * LAYER, layer, layer + LAYER)
   }
-  // Adding a half and dropping the fraction rounds like Math.round here.
-  const volume=new Uint8Array(size**3*4),last=size-1,shade=127.5/distanceScale
-  for(let z=0,i=0,o=0;z<size/2;z++){
-    const back=z>0?-layer:0
-    let m=(last-z)*layer*4
-    for(let y=0;y<size;y++){
-      const up=y>0?-size:0,down=y<last?size:0
-      for(let x=0;x<size;x++,i++,o+=4,m+=4){
-        const dx=distances[x<last?i+1:i]-distances[x>0?i-1:i]
-        const dy=distances[i+down]-distances[i+up]
-        const dz=distances[i+layer]-distances[i+back]
-        const scale=127.5/(sqrt(dx*dx+dy*dy+dz*dz)||1)
-        const value=distances[i]*shade+127.5
-        volume[o]=volume[m]=dx*scale+128;volume[o+1]=volume[m+1]=dy*scale+128
-        volume[o+2]=dz*scale+128;volume[m+2]=-dz*scale+128
-        volume[o+3]=volume[m+3]=(value>255?255:value>0?value:0)+.5
-      }
-    }
+  const volume = new Uint8Array(SIZE ** 3 * 4)
+  for (let z = 0; z < SIZE / 2; z++) for (let y = 0; y < SIZE; y++) {
+    volumeRow(distances, volume, (z * SIZE + y) * SIZE, ((SIZE - 1 - z) * SIZE + y) * SIZE * 4, y > 0 ? -SIZE : 0, y < SIZE - 1 ? SIZE : 0, z > 0 ? -LAYER : 0)
   }
-  return {volume,volumeSize:size,distanceScale,halfDepth}
+  return { volume, volumeSize: SIZE, distanceScale: DISTANCE_SCALE, halfDepth: HALF_DEPTH }
+}
+
+const seed = new Uint32Array(1)
+function random() {
+  seed[0] = imul(seed[0], 1664525) + 1013904223
+  return seed[0] / 4294967296
+}
+
+function placeIconGrain(shape, mask, inside, border, i) {
+  const { positions, normals, image } = shape, at = i * 3, texel = i * 4
+  const side = random() < .28, list = side ? border : inside
+  const pixel = list[floor(random() * list.length)], x = pixel % ICON, y = floor(pixel / ICON)
+  const facing = random() < .5 ? -1 : 1
+  image[texel] = positions[at] = (.5 - (x + random()) / ICON) * .43
+  image[texel + 1] = positions[at + 1] = (.5 - (y + random()) / ICON) * .43
+  image[texel + 2] = positions[at + 2] = side ? (random() - .5) * HALF_DEPTH * 2 : facing * (HALF_DEPTH + (random() - .5) * .001)
+  image[texel + 3] = 1
+  if (side) {
+    const dx = mask[pixel - 1] - mask[pixel + 1], dy = mask[pixel - ICON] - mask[pixel + ICON], length = hypot(dx, dy) || 1
+    normals[at] = -dx / length; normals[at + 1] = -dy / length
+  } else normals[at + 2] = facing
 }
 
 // The simulation keeps every grain in one texel of images this wide.
 const COLUMNS = 256
+const makeShape = count => ({ positions: new Float32Array(count * 3), normals: new Float32Array(count * 3), image: new Float32Array(COLUMNS * ceil(count / COLUMNS) * 4) })
 
-function grainImage(positions) {
-  const count = positions.length / 3, image = new Float32Array(COLUMNS * Math.ceil(count / COLUMNS) * 4)
-  for (let i = 0, from = 0, to = 0; i < count; i++, from += 3, to += 4) {
-    image[to] = positions[from]; image[to + 1] = positions[from + 1]; image[to + 2] = positions[from + 2]; image[to + 3] = 1
+// Where the surface crosses the grid: a cell, times three, plus the axis it leaves by.
+function crossingsInRow(data, strides, size, start, crossings) {
+  for (let x = 1; x < size - 1; x++) {
+    const cell = start + x, value = data[cell * 4 + 3] - 127.5
+    for (let axis = 0; axis < 3; axis++) {
+      const end = data[cell * 4 + strides[axis] + 3] - 127.5
+      if (value * end <= 0 && value !== end) crossings.push(cell * 3 + axis)
+    }
   }
-  return image
+}
+
+const cell = new Float64Array(3), normal = new Float64Array(3), tangent = new Float64Array(3), bitangent = new Float64Array(3)
+
+function faceCrossing(data, strides, size, crossing) {
+  const axis = crossing % 3, index = (crossing - axis) / 3, a = index * 4, b = a + strides[axis]
+  const start = data[a + 3] - 127.5, end = data[b + 3] - 127.5, blend = start / (start - end)
+  for (let k = 0; k < 3; k++) normal[k] = (data[a + k] * (1 - blend) + data[b + k] * blend) / 127.5 - 1
+  const length = hypot(normal[0], normal[1], normal[2]) || 1
+  for (let k = 0; k < 3; k++) normal[k] /= length
+  const upright = abs(normal[1]) < .9, rx = upright ? 0 : 1, ry = upright ? 1 : 0
+  tangent[0] = -normal[2] * ry; tangent[1] = normal[2] * rx; tangent[2] = normal[0] * ry - normal[1] * rx
+  const tangentLength = hypot(tangent[0], tangent[1], tangent[2]) || 1
+  for (let k = 0; k < 3; k++) tangent[k] /= tangentLength
+  bitangent[0] = normal[1] * tangent[2] - normal[2] * tangent[1]
+  bitangent[1] = normal[2] * tangent[0] - normal[0] * tangent[2]
+  bitangent[2] = normal[0] * tangent[1] - normal[1] * tangent[0]
+  cell[0] = index % size; cell[1] = floor(index / size) % size; cell[2] = floor(index / (size * size))
+  cell[axis] += blend
+  return a
+}
+
+function noise(at) {
+  const value = sin(at * 12.9898) * 43758.5453
+  return value - floor(value)
+}
+
+function placeGrain(shape, size, seed, i) {
+  const { positions, normals, image } = shape, at = i * 3, texel = i * 4
+  const radius = sqrt(noise(seed)), angle = noise(seed + 317) * PI * 2, along = cos(angle), aside = sin(angle), depth = noise(seed + 634) - .5
+  for (let k = 0; k < 3; k++) {
+    const jitter = tangent[k] * radius * along + bitangent[k] * radius * aside + normal[k] * depth * .05
+    image[texel + k] = positions[at + k] = ((cell[k] + jitter) / (size - 1) - .5) * .65 / 1.2
+    normals[at + k] = normal[k]
+  }
+  image[texel + 3] = 1
 }
 
 // The middle orders this shape among the other transparent ones, as three would.
 function boundingSphere(positions) {
-  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
-  for (let i = 0; i < positions.length; i++) {
-    const axis = i % 3
-    low[axis] = min(low[axis], positions[i]); high[axis] = max(high[axis], positions[i])
-  }
-  const [x, y, z] = low.map((value, axis) => (value + high[axis]) * .5)
+  const center = [0, 1, 2].map(axis => {
+    let low = FAR, high = -FAR
+    for (let i = axis; i < positions.length; i += 3) { if (positions[i] < low) low = positions[i]; if (positions[i] > high) high = positions[i] }
+    return (low + high) * .5
+  })
+  const [x, y, z] = center
   let farthest = 0
   for (let i = 0; i < positions.length; i += 3) farthest = max(farthest, (positions[i] - x) ** 2 + (positions[i + 1] - y) ** 2 + (positions[i + 2] - z) ** 2)
-  return { center: [x, y, z], radius: sqrt(farthest) }
+  return { center, radius: sqrt(farthest) }
 }
 
-self.onmessage = ({ data: { data, size, masks = [] } }) => {
-  // Where the surface crosses the grid: a cell, times three, plus the axis it leaves by.
+// Dense subpixel grains retain the sculpture's smooth silhouette instead of
+// enlarging sparse particles into visible squares. Of sixteen for every
+// crossing, take an even share that matches the reference budget, without
+// concentrating samples in one region.
+const GRAINS = 150000, SAMPLES = 16
+
+function makeSculpture(data, size) {
   const crossings = [], strides = [4, size * 4, size * size * 4]
-  for (let z = 1; z < size - 1; z++) for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {
-    const cell = (z * size + y) * size + x, start = data[cell * 4 + 3] - 127.5
-    for (let axis = 0; axis < 3; axis++) {
-      const end = data[cell * 4 + strides[axis] + 3] - 127.5
-      if (start * end <= 0 && start !== end) crossings.push(cell * 3 + axis)
-    }
+  for (let z = 1; z < size - 1; z++) for (let y = 1; y < size - 1; y++) crossingsInRow(data, strides, size, (z * size + y) * size, crossings)
+  if (!crossings.length) throw new Error('The sculpture has no surface')
+  const shape = makeShape(GRAINS), sourceCount = crossings.length * SAMPLES
+  let current = -1, base = 0
+  for (let i = 0; i < GRAINS; i++) {
+    const source = floor(i * sourceCount / GRAINS), crossing = floor(source / SAMPLES)
+    if (crossing !== current) { current = crossing; base = faceCrossing(data, strides, size, crossings[crossing]) }
+    placeGrain(shape, size, base + (source - crossing * SAMPLES) * 73, i)
   }
-  // Dense subpixel grains retain the sculpture's smooth silhouette instead of
-  // enlarging sparse particles into visible squares. Of sixteen for every
-  // crossing, take an even share that matches the reference budget, without
-  // concentrating samples in one region.
-  const GRAINS = 16, sourceCount = crossings.length * GRAINS, count = sourceCount ? 150000 : 0
-  const p = new Float32Array(count * 3), n = new Float32Array(count * 3)
-  const cell = [0, 0, 0], normal = [0, 0, 0], tangent = [0, 0, 0], bitangent = [0, 0, 0]
-  let current = -1, a = 0
-  for (let i = 0; i < count; i++) {
-    const source = floor(i * sourceCount / count), crossing = floor(source / GRAINS), sample = source - crossing * GRAINS
-    if (crossing !== current) {
-      current = crossing
-      const axis = crossings[crossing] % 3, index = (crossings[crossing] - axis) / 3
-      a = index * 4
-      const b = a + strides[axis], start = data[a + 3] - 127.5, end = data[b + 3] - 127.5
-      const blend = start / (start - end)
-      for (let k = 0; k < 3; k++) normal[k] = (data[a + k] * (1 - blend) + data[b + k] * blend) / 127.5 - 1
-      const length = Math.hypot(normal[0], normal[1], normal[2]) || 1
-      for (let k = 0; k < 3; k++) normal[k] /= length
-      const [rx, ry] = abs(normal[1]) < .9 ? [0, 1] : [1, 0]
-      tangent[0] = -normal[2] * ry; tangent[1] = normal[2] * rx; tangent[2] = normal[0] * ry - normal[1] * rx
-      const tangentLength = Math.hypot(tangent[0], tangent[1], tangent[2]) || 1
-      for (let k = 0; k < 3; k++) tangent[k] /= tangentLength
-      bitangent[0] = normal[1] * tangent[2] - normal[2] * tangent[1]
-      bitangent[1] = normal[2] * tangent[0] - normal[0] * tangent[2]
-      bitangent[2] = normal[0] * tangent[1] - normal[1] * tangent[0]
-      cell[0] = index % size; cell[1] = floor(index / size) % size; cell[2] = floor(index / (size * size))
-      cell[axis] += blend
-    }
-    const random = k => { const v = sin((a + sample * 73 + k * 317) * 12.9898) * 43758.5453; return v - floor(v) }
-    const radius = sqrt(random(0)), angle = random(1) * PI * 2, along = cos(angle), aside = sin(angle), depth = random(2) - .5
-    for (let k = 0; k < 3; k++) {
-      const jitter = tangent[k] * radius * along + bitangent[k] * radius * aside + normal[k] * depth * .05
-      p[i * 3 + k] = ((cell[k] + jitter) / (size - 1) - .5) * .65 / 1.2
-      n[i * 3 + k] = normal[k]
-    }
+  return shape
+}
+
+function makeIcon(mask) {
+  const inside = [], border = []
+  for (let y = 1; y < ICON - 1; y++) for (let x = 1; x < ICON - 1; x++) {
+    const i = y * ICON + x
+    if (mask[i] < 128) continue
+    inside.push(i)
+    if (mask[i - 1] < 128 || mask[i + 1] < 128 || mask[i - ICON] < 128 || mask[i + ICON] < 128) border.push(i)
   }
-  const social = masks.map(mask => {
-    const field=socialVolume(mask)
-    const inside=[],border=[],width=256
-    for(let y=1;y<width-1;y++)for(let x=1;x<width-1;x++){
-      const i=y*width+x
-      if(mask[i]<128)continue
-      inside.push(i)
-      if(mask[i-1]<128||mask[i+1]<128||mask[i-width]<128||mask[i+width]<128)border.push(i)
-    }
-    const positions=new Float32Array(p.length),normals=new Float32Array(n.length)
-    let seed=789123
-    const random=()=>{seed=(imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
-    for(let i=0;i<positions.length;i+=3){
-      const side=random()<.28,list=side?border:inside
-      const pixel=list[floor(random()*list.length)],x=pixel%width,y=floor(pixel/width)
-      const sign=random()<.5?-1:1
-      positions[i]=(.5-(x+random())/width)*.43
-      positions[i+1]=(.5-(y+random())/width)*.43
-      positions[i+2]=side?(random()-.5)*field.halfDepth*2:sign*(field.halfDepth+(random()-.5)*.001)
-      if(side){
-        const dx=mask[pixel-1]-mask[pixel+1],dy=mask[pixel-width]-mask[pixel+width],len=Math.hypot(dx,dy)||1
-        normals[i]=-dx/len;normals[i+1]=-dy/len
-      }else normals[i+2]=sign
-    }
-    return {positions,normals,...field}
-  })
-  // The page only has to pass these on. Working them out there held up a scroll.
-  const images = [p, ...social.map(item => item.positions)].map(grainImage)
-  const particleUv = new Float32Array(count * 2), rows = Math.ceil(count / COLUMNS)
-  for (let i = 0; i < count; i++) {
-    particleUv[i * 2] = (i % COLUMNS + .5) / COLUMNS
-    particleUv[i * 2 + 1] = (floor(i / COLUMNS) + .5) / rows
+  const shape = makeShape(GRAINS)
+  seed[0] = 789123
+  for (let i = 0; i < GRAINS; i++) placeIconGrain(shape, mask, inside, border, i)
+  return { ...shape, ...socialVolume(mask) }
+}
+
+function makeParticleUv() {
+  const uv = new Float32Array(GRAINS * 2), rows = ceil(GRAINS / COLUMNS)
+  for (let i = 0; i < GRAINS; i++) {
+    uv[i * 2] = (i % COLUMNS + .5) / COLUMNS
+    uv[i * 2 + 1] = (floor(i / COLUMNS) + .5) / rows
   }
-  self.postMessage({ positions: p, normals: n, social, images, particleUv, bounds: boundingSphere(p) },
-    [p.buffer, n.buffer, particleUv.buffer, ...images.map(image => image.buffer), ...social.flatMap(item => [item.positions.buffer, item.normals.buffer, item.volume.buffer])])
+  return uv
+}
+
+// The icons can come first. They need no download, so they are ready by the time
+// the sculpture is in. The page only has to pass all of this on to the graphics
+// chip: working any of it out there held up a scroll.
+let social = []
+self.onmessage = ({ data: { masks, data, size } }) => {
+  if (masks) social = masks.map(makeIcon)
+  if (!data) return
+  const sculpture = makeSculpture(data, size), particleUv = makeParticleUv(), shapes = [sculpture, ...social]
+  self.postMessage({ positions: sculpture.positions, normals: sculpture.normals, social, images: shapes.map(shape => shape.image), particleUv, bounds: boundingSphere(sculpture.positions) },
+    [particleUv.buffer, ...shapes.flatMap(shape => [shape.positions.buffer, shape.normals.buffer, shape.image.buffer]), ...social.map(shape => shape.volume.buffer)])
 }
