@@ -122,7 +122,11 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
       vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: `${celestial} uniform float night;uniform sampler2D noise;uniform float alpha;uniform float time;uniform float aspect;uniform vec2 resolution;uniform float scroll;varying vec2 vUv;
         float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-        void main(){vec2 uv=gl_FragCoord.xy/resolution*vec2(aspect,1.)*.3;
+        void main(){
+          // Above the rising edge the curtain adds nothing; shade only what shows.
+          float curtain=smoothstep(0.,.6,alpha*1.6-(gl_FragCoord.y/resolution.y)*.7);
+          if(curtain<=0.)discard;
+          vec2 uv=gl_FragCoord.xy/resolution*vec2(aspect,1.)*.3;
           float mist=texture2D(noise,uv+vec2(-time*.075,-scroll*.65+time*.01875)).r;
           mist+=texture2D(noise,uv*.5+vec2(time*.075,-time*.0375)).r;
           vec3 color=mix(vec3(.584,.631,.738),vec3(.089,.105,.147),clamp(mist*.5,0.,1.));
@@ -132,7 +136,6 @@ function CrystalView({ assets, noise, journey, reduced }: { assets: CrystalAsset
           color+=dotMask*(.1+.2*id)*(.65+.35*sin(time*.4+id*25.));
           color+=(hash(gl_FragCoord.xy)-.5)*.001;
           if(night>0.)color=mix(color,nightSky(gl_FragCoord.xy/resolution,aspect,time,.28)+vec3(.002,.004,.009)*mist,night);
-          float curtain=smoothstep(0.,.6,alpha*1.6-(gl_FragCoord.y/resolution.y)*.7);
           gl_FragColor=vec4(color,curtain);}`,
     })
     return { core, background }

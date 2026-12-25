@@ -22,7 +22,7 @@ import { ringJourney } from './ring-journey'
 import { advanceJourney, forwardAtBoundary, reverseAtBoundary } from './journey-motion'
 import { portfolioAudio } from './audio-engine'
 import { glitchEnvelope } from './glitch-motion'
-import { ease, range, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
+import { ease, range, curtainCovers, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
 
 type Motion = { fast: number; slow: number }
 const Crystal = lazy(() => import('./crystal').then(module => ({ default: module.Crystal })))
@@ -324,7 +324,7 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     const p = journey.current.value
     lift.value=reduced?0:landscapeTravel(p)
     if (landscape.current) {
-      landscape.current.visible = p < .94 || p > 8.6 || gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') !== 'true'
+      landscape.current.visible = p > 8.6 || assembling || !curtainCovers(journeyView(p).mist) || gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') !== 'true'
       landscape.current.position.y = 0
     }
     const distance = mobile ? 1.65 : 1
