@@ -275,7 +275,8 @@ test('hover centering destinations still match all three resting poses', () => {
 
 test('adding the passage preserves the native scroll distance to every crystal', async () => {
   const css = await readFile(new URL('../app/globals.css',import.meta.url),'utf8')
-  const trackHeight = Number(css.match(/\.journey-track\{height:(\d+)svh/)[1])
+  // Without the first height, browsers that lack svh would have nothing to scroll.
+  const trackHeight = Number(css.match(/\.journey-track\{height:(\d+)vh;height:\1svh/)[1])
   assert.equal((trackHeight-100)/JOURNEY_END,220)
   for(const kind of CRYSTAL_KINDS) {
     assert.equal(crystalJourney(crystalCenter(kind))[`${kind}Interactive`],true)

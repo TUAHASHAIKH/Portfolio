@@ -28,6 +28,8 @@ html{--brand-top:6.7dvh;--brand-left:3.4vw;--brand-width:clamp(155px,10.8vw,244p
 .wordmark-image{display:block;width:100%;height:auto;filter:drop-shadow(0 0 1px #ffffff80);user-select:none}
 .specialties,.intro,.sound-toggle{font-weight:500;text-shadow:0 0 1px #ffffff65}
 @media(max-width:640px){html{--brand-top:5dvh;--brand-left:6vw;--brand-width:155px}.identity h1{margin-bottom:15px}}
+/* A second value cannot stand in here: any text is valid for a variable. */
+@supports not (height:1dvh){html{--brand-top:6.7vh}@media(max-width:640px){html{--brand-top:5vh}}}
 
 .wordmark-trigger{display:block;position:relative;width:100%;padding:0;border:0;background:transparent;line-height:0;cursor:pointer;pointer-events:auto}
 .wordmark-layers{display:block;position:relative;isolation:isolate}
@@ -54,7 +56,7 @@ html{--brand-top:6.7dvh;--brand-left:3.4vw;--brand-width:clamp(155px,10.8vw,244p
 /* Native scrolling drives the pinned journey through skills and projects. */
 html{scrollbar-width:none;scroll-behavior:auto;overscroll-behavior-y:none}html::-webkit-scrollbar{display:none}
 /* Keep scroll distance stable while the scene follows the dynamic viewport. */
-.journey-track{height:2300svh;position:relative}
+.journey-track{height:2300vh;height:2300svh;position:relative}
 #app{position:sticky;top:0}
 .identity,.intro{--hero-opacity:1}
 .crystal-readout{--skills-opacity:0;--projects-opacity:0;--about-opacity:0;contain:layout style}
