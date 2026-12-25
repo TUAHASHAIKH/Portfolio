@@ -1,7 +1,7 @@
 'use client'
 
 import { night } from './theme-uniform'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { Journey } from './journey'
@@ -20,7 +20,7 @@ export function Rings({ start, ...props }: { journey: React.RefObject<Journey>; 
     let cancelled = false, loaded: RingAssets | undefined
     void loadRingAssets(gl).then(result => {
       if (cancelled) { result.dispose(); return }
-      loaded=result; setAssets(result)
+      loaded=result; startTransition(()=>setAssets(result))
     }).catch(error => { if (!cancelled) console.error('Ring assets:',error) })
     return () => { cancelled=true; loaded?.dispose() }
   },[gl])

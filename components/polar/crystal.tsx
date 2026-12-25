@@ -6,7 +6,7 @@ import { celestial } from './celestial'
 import { skyUniforms } from './sky-motion'
 import { useFBO } from '@react-three/drei'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { createRef, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { createRef, startTransition, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as THREE from 'three'
 import { loadCrystalAssets, type CrystalAssets } from './crystal-assets'
 import { CRYSTAL_KINDS, crystalJourney, crystalPose, journeyView, type Journey } from './journey'
@@ -292,7 +292,7 @@ export function Crystal({ journey, reduced, start, onLoaded }: { journey: RefObj
     let cancelled = false, loaded: CrystalAssets | null = null
     loadCrystalAssets(gl).then(result => {
       if (cancelled) result.dispose()
-      else { loaded = result; setAssets(result); onLoaded(true) }
+      else { loaded = result; startTransition(() => { setAssets(result); onLoaded(true) }) }
     }).catch(error => { if (!cancelled) { console.error('Crystal:', error); document.querySelector('#app')?.setAttribute('data-crystal-error', 'true') } })
     return () => { cancelled = true; loaded?.dispose() }
   }, [gl, onLoaded])

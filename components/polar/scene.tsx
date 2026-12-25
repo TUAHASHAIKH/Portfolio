@@ -7,7 +7,7 @@ import { skyUniforms } from './sky-motion'
 import { bakeSkyLattice } from './sky-lattice'
 import { addEffect, Canvas, events, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { loadPolarAssets, type PolarAssets } from './assets'
 import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
@@ -458,7 +458,8 @@ function JourneySections(props: { noise: THREE.Texture; journey: React.RefObject
   const [crystalsLoaded, setCrystalsLoaded] = useState(false)
   const [crystalsReady, setCrystalsReady] = useState(false)
   useEffect(() => {
-    const landscape = () => setLandscapeReady(true), crystals = () => setCrystalsReady(true)
+    // As transitions, so that React sets a section up between frames.
+    const landscape = () => startTransition(() => setLandscapeReady(true)), crystals = () => startTransition(() => setCrystalsReady(true))
     window.addEventListener('portfolio:scene-ready',landscape,{once:true})
     window.addEventListener('portfolio:crystal-ready',crystals,{once:true})
     if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') landscape()
