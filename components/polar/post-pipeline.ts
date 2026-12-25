@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { night } from './theme-uniform'
 import { resolution } from './resolution'
 import { compileForTarget, passGeometry } from './shader-preparation'
+import { directPasses, type Pass } from './direct-passes'
 
 // Every full-screen pass reads and writes the whole HDR image, which is what an
 // integrated or phone GPU runs out of first. Grading, bloom, frost and the
@@ -178,6 +179,8 @@ export class PostPipeline {
   private geometry = passGeometry()
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private passes = new THREE.Scene()
+  private spread: (Pass & { mesh: THREE.Mesh })[] = []
+  private spreadDirectly: (() => void) | null = null
   private developPass: THREE.Mesh
   private presentPass: THREE.Mesh
   private scale = 1
@@ -225,15 +228,16 @@ export class PostPipeline {
       .map(flags => material(this.present, presentShader, Object.fromEntries(flags.map(flag => [flag, '']))))
 
     this.passes.matrixWorldAutoUpdate = false
-    this.pass(this.brightMaterial, this.bright)
+    this.pass(this.brightMaterial, this.bright).onAfterRender = () => this.spreadDirectly?.()
+    const spread = (material: THREE.ShaderMaterial, destination: THREE.WebGLRenderTarget) => this.spread.push({ material, destination, mesh: this.pass(material, destination) })
     this.blurs.forEach(([across, down], level) => {
       across.uniforms.source.value = (level ? this.vertical[level - 1] : this.bright).texture
       down.uniforms.source.value = this.horizontal[level].texture
-      this.pass(across, this.horizontal[level])
-      this.pass(down, this.vertical[level])
+      spread(across, this.horizontal[level])
+      spread(down, this.vertical[level])
     })
     // Nothing reads the first half-blur any more by then, so it can hold the sum.
-    this.pass(this.combineMaterial, this.horizontal[0])
+    spread(this.combineMaterial, this.horizontal[0])
     this.developPass = this.pass(this.developMaterial, this.developed)
     this.presentPass = this.pass(this.presents[0], null)
   }
@@ -266,6 +270,8 @@ export class PostPipeline {
       x = Math.max(1, Math.round(x / 2)); y = Math.max(1, Math.round(y / 2))
     }
     this.cover(this.scale)
+    // Three makes new buffers for the new size, so it has to draw the next frame.
+    this.spreadDirectly = null
     // Only some frames use this one. Create it now rather than on the first of them.
     renderer.initRenderTarget(this.developed)
   }
@@ -327,7 +333,9 @@ export class PostPipeline {
       present.source.value = gather ? this.developed.texture : this.image.texture
       const [plain, frost, frostGather, distort, distortFrost] = this.presents
       this.presentPass.material = distorted ? frosted ? distortFrost : distort : !frosted ? plain : gather ? frostGather : frost
+      for (const { mesh } of this.spread) mesh.visible = !this.spreadDirectly
       renderer.render(this.passes, this.camera)
+      this.spreadDirectly ||= directPasses(renderer, this.brightMaterial, this.spread)
     } finally {
       renderer.autoClear = autoClear
       renderer.setRenderTarget(previous)

@@ -30,6 +30,40 @@ const { WIND_SWAY, windFlake } = await import(await load('wind-motion'))
 const { decodeCrystalEnvironment } = await import(await load('crystal-environment'))
 const { makeIce } = await import(await load('crystal-ice'))
 const { blockRaycast } = await import(await load('block-raycast'))
+const { directPasses } = await import(await load('direct-passes'))
+
+test('blur passes are only repeated directly once three has drawn them, in order and with their latest settings', () => {
+  const calls=[],kept=new Map()
+  const properties={get:item=>{if(!kept.has(item))kept.set(item,{});return kept.get(item)}}
+  const gl={FRAMEBUFFER:1,TEXTURE_2D:2,COLOR_BUFFER_BIT:3,TRIANGLES:4,TEXTURE0:100,getAttribLocation:(program,name)=>program[name],clear:()=>calls.push('clear'),drawArrays:(mode,start,count)=>calls.push(`draw ${count}`)}
+  const state={bindFramebuffer:(_,frame)=>calls.push(`into ${frame}`),viewport:size=>calls.push(`size ${size.z}`),useProgram:program=>calls.push(`use ${program.name}`),bindTexture:(_,texture,unit)=>calls.push(`${texture} at ${unit}`)}
+  const renderer={properties,state,getContext:()=>gl}
+  const material=(name,position=0)=>{
+    const texture=new THREE.Texture(),item=new THREE.ShaderMaterial({uniforms:{source:{value:texture},strength:{value:1},unused:{value:2}}})
+    const slots={source:{cache:[]},strength:{cache:[],setValue:(_,value)=>calls.push(`strength ${value}`)}}
+    const draw=()=>{
+      properties.get(item).currentProgram={program:{name,position,uv:1},getUniforms:()=>({map:slots})}
+      properties.get(texture).__webglTexture=`picture of ${name}`;slots.source.cache[0]=3
+    }
+    return {item,draw}
+  }
+  const bright=material('bright'),across=material('across'),down=material('down')
+  const passes=[across,down].map(({item},index)=>({material:item,destination:new THREE.WebGLRenderTarget(64>>index,64>>index)}))
+  assert.equal(directPasses(renderer,bright.item,passes),null,'nothing has been drawn')
+  for(const {draw} of [bright,across,down])draw()
+  assert.equal(directPasses(renderer,bright.item,passes),null,'the buffers do not exist yet')
+  passes.forEach(({destination},index)=>{properties.get(destination).__webglFramebuffer=`buffer ${index}`})
+  const repeat=directPasses(renderer,bright.item,passes)
+  assert.deepEqual(calls,[])
+  across.item.uniforms.strength.value=.5
+  repeat()
+  assert.deepEqual(calls,[
+    'into buffer 0','size 64','clear','use across','strength 0.5','picture of across at 103','draw 3',
+    'into buffer 1','size 32','clear','use down','strength 1','picture of down at 103','draw 3',
+  ])
+  const other=material('other',2);other.draw()
+  assert.equal(directPasses(renderer,bright.item,[{...passes[0],material:other.item}]),null,'the triangle would not fit this program')
+})
 
 test('the pointer finds the same spots on the ice as a test of every triangle', () => {
   const geometry=new THREE.TorusKnotGeometry(1,.35,96,14)
