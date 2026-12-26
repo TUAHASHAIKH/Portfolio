@@ -15,7 +15,8 @@ import { makeIceBatch } from './ice-batch'
 import { compileForTarget } from './shader-preparation'
 import { PostPipeline } from './post-pipeline'
 import { adaptResolution, drawnRatio, frameBudget, gpuDeadline, recordGpu, resolution } from './resolution'
-import { readyJourneyTarget } from './scene-readiness'
+import { isSettled, readyJourneyTarget, sectionFailed } from './scene-readiness'
+import { keepTrying } from './keep-trying'
 import { followDisplay } from './frame-clock'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
@@ -37,9 +38,11 @@ const pointerEvents: typeof events = store => {
 }
 
 type Motion = { fast: number; slow: number }
-const crystalCode = () => import('./crystal').then(module => ({ default: module.Crystal }))
-const ringCode = () => import('./rings').then(module => ({ default: module.Rings }))
-const Crystal = lazy(crystalCode), Rings = lazy(ringCode)
+// The rings' code is asked for twice, but must only be looked for once.
+let ringModule: Promise<typeof import('./rings') | undefined> | undefined
+const ringCode = () => ringModule ??= keepTrying(() => import('./rings'), sectionFailed('rings'))
+const Crystal = lazy(() => keepTrying(() => import('./crystal'), sectionFailed('crystal')).then(module => ({ default: module!.Crystal })))
+const Rings = lazy(() => ringCode().then(module => ({ default: module!.Rings })))
 const radians = (degrees: number) => degrees * Math.PI / 180
 // Convert the reference's 60 Hz interpolation coefficients into per-second rates.
 const pointerResponse = -60 * Math.log(1 - .05)
@@ -457,16 +460,20 @@ function JourneySections(props: { noise: THREE.Texture; journey: React.RefObject
   const [landscapeReady, setLandscapeReady] = useState(false)
   const [crystalsLoaded, setCrystalsLoaded] = useState(false)
   const [crystalsReady, setCrystalsReady] = useState(false)
+  const invalidate = useThree(state => state.invalidate)
   useEffect(() => {
     // As transitions, so that React sets a section up between frames.
     const landscape = () => startTransition(() => setLandscapeReady(true)), crystals = () => startTransition(() => setCrystalsReady(true))
+    // Without the crystals, the rings take their turn.
+    const missing = () => { setCrystalsLoaded(true); crystals(); invalidate() }
     window.addEventListener('portfolio:scene-ready',landscape,{once:true})
     window.addEventListener('portfolio:crystal-ready',crystals,{once:true})
+    window.addEventListener('portfolio:section-missing',missing)
     if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') landscape()
     // Starting their code takes a phone a while as well.
     void ringCode()
-    return () => { window.removeEventListener('portfolio:scene-ready',landscape); window.removeEventListener('portfolio:crystal-ready',crystals) }
-  }, [])
+    return () => { window.removeEventListener('portfolio:scene-ready',landscape); window.removeEventListener('portfolio:crystal-ready',crystals); window.removeEventListener('portfolio:section-missing',missing) }
+  }, [invalidate])
   return <>
     <Suspense fallback={null}><Crystal {...props} start={landscapeReady} onLoaded={setCrystalsLoaded} /></Suspense>
     {crystalsLoaded && <Suspense fallback={null}><Rings {...props} start={crystalsReady} /></Suspense>}
@@ -479,10 +486,13 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let cancelled = false, loaded: PolarAssets | null = null
-    loadPolarAssets(gl).then(result => {
-      if (cancelled) result.dispose()
-      else { loaded = result; setAssets(result) }
-    }).catch(error => { if (!cancelled) { console.error('Polar scene:', error); setFailed(true); onReady() } })
+    void keepTrying(() => loadPolarAssets(gl), (error, times) => {
+      if (times !== 4) { console.warn(`Loading the landscape, try ${times}:`, error); return }
+      console.error('Polar scene:', error); setFailed(true); onReady()
+    }, () => cancelled).then(result => {
+      if (cancelled) result?.dispose()
+      else if (result) { loaded = result; setFailed(false); setAssets(result) }
+    })
     // There is nothing else to do until those files are in.
     socialMasks()
     return () => { cancelled = true; loaded?.dispose() }
@@ -500,7 +510,7 @@ export default function App3D({ onReady, onLoading, reducedMotion, journey }: { 
   const [contextFailed, setContextFailed] = useState(false)
   const recover = () => {
     const app = document.querySelector<HTMLElement>('#app')
-    if (app) for (const key of ['heroReady','crystalReady','ringsReady']) delete app.dataset[key]
+    if (app) for (const key of ['heroReady','crystalReady','ringsReady','crystalError','ringsError']) delete app.dataset[key]
     if (recovery > 0) { setContextFailed(true); onReady(); return }
     onLoading()
     setRecovery(value => value + 1)
@@ -554,7 +564,7 @@ function FrameBudget({ reduced }: { reduced: boolean }) {
   useEffect(() => () => { resolution.scale = 1 }, [])
   useFrame((_, delta) => {
     began.current = performance.now()
-    const loaded = gl.domElement.closest<HTMLElement>('#app')?.dataset.ringsReady === 'true'
+    const loaded = isSettled(gl.domElement.closest<HTMLElement>('#app'), 'rings')
     const scale = reduced ? 1 : adaptResolution(budget, delta, Math.max(.6, .75 / gl.getPixelRatio()), loaded)
     if (scale === resolution.scale) return
     resolution.scale = scale
@@ -658,8 +668,9 @@ function JourneyMotion({ journey, reduced }: { journey: React.RefObject<Journey>
     // hidden into a single visible camera step when it resumes.
     const requested = state.target
     const reverse = state.reverseTarget, forward = state.forwardTarget
-    const allReady = app?.dataset.heroReady === 'true' && app?.dataset.crystalReady === 'true' && app?.dataset.ringsReady === 'true'
-    state.target = readyJourneyTarget(requested, app?.dataset.heroReady === 'true', app?.dataset.crystalReady === 'true', app?.dataset.ringsReady === 'true')
+    const heroReady = app?.dataset.heroReady === 'true', crystalsSettled = isSettled(app, 'crystal'), ringsSettled = isSettled(app, 'rings')
+    const allReady = heroReady && crystalsSettled && ringsSettled
+    state.target = readyJourneyTarget(requested, heroReady, crystalsSettled, ringsSettled)
     const waiting = state.target !== requested || !allReady && (reverse !== undefined || forward !== undefined)
     if (!allReady) { delete state.reverseTarget; delete state.forwardTarget }
     if (app && app.dataset.scenePending !== String(waiting)) app.dataset.scenePending = String(waiting)

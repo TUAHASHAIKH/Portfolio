@@ -18,6 +18,7 @@
     "test:performance-browser": "node tests/performance.browser.mjs",
     "test:loader-browser": "node tests/loader.browser.mjs",
     "test:startup-browser": "node tests/startup.browser.mjs",
+    "test:recovery-browser": "node tests/recovery.browser.mjs",
     "test:audio-browser": "node tests/audio.browser.mjs",
     "benchmark:browser": "node tests/benchmark.browser.mjs",
     "test:sky-browser": "node tests/sky.browser.mjs",

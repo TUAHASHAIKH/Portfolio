@@ -31,7 +31,7 @@ const { decodeCrystalEnvironment } = await import(await load('crystal-environmen
 const { makeIce } = await import(await load('crystal-ice'))
 const { blockRaycast } = await import(await load('block-raycast'))
 const { directPasses } = await import(await load('direct-passes'))
-const { patience } = await import(await load('keep-trying'))
+const { keepTrying, patience } = await import(await load('keep-trying'))
 
 test('blur passes are only repeated directly once three has drawn them, in order and with their latest settings', () => {
   const calls=[],kept=new Map()
@@ -88,6 +88,26 @@ test('the pointer finds the same spots on the ice as a test of every triangle', 
   assert.ok(found>150,`${found} hits`)
   assert.ok(cost[1]<cost[0]/10,`${cost[1]} of ${cost[0]} corners read`)
   assert.deepEqual(geometry.drawRange,{start:0,count:Infinity},'the mesh must still be drawn whole')
+})
+
+test('a failed download is tried again after growing pauses, at once when the connection returns, and never after leaving', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const online=new Set();globalThis.window={addEventListener:(_,end)=>online.add(end),removeEventListener:(_,end)=>online.delete(end)};t.after(()=>{delete globalThis.window})
+  const after=async time=>{t.mock.timers.tick(time);for(let i=0;i<8;i++)await null}
+  let tries=0,works=false,left=false
+  const failures=[],attempt=async()=>{tries++;if(!works)throw new Error('offline');return 'loaded'},failed=(error,times)=>failures.push(times)
+  const result=keepTrying(attempt,failed)
+  await after(0);assert.equal(tries,1)
+  await after(999);assert.equal(tries,1);await after(1);assert.equal(tries,2)
+  await after(1999);assert.equal(tries,2);await after(1);assert.equal(tries,3)
+  await after(10);for(const end of [...online])end()
+  await after(0);assert.equal(tries,4,'The connection is back')
+  await after(8000);assert.equal(tries,5);await after(15000);assert.equal(tries,6);await after(14999);assert.equal(tries,6,'Never more than a quarter of a minute')
+  works=true;await after(1);assert.equal(await result,'loaded')
+  assert.deepEqual(failures,[1,2,3,4,5,6]);assert.equal(online.size,0)
+  works=false;tries=0
+  const abandoned=keepTrying(attempt,failed,()=>left);await after(0);left=true;await after(1000)
+  assert.equal(await abandoned,undefined);assert.equal(tries,1,'Nothing is loaded for a scene that is gone')
 })
 
 test('silent workers are given up on together, but slow ones and a page in the background are not', async t => {

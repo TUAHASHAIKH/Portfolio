@@ -6,6 +6,8 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { Journey } from './journey'
 import { loadRingAssets, type RingAssets } from './ring-assets'
+import { keepTrying } from './keep-trying'
+import { sectionFailed, sectionReady } from './scene-readiness'
 import { ringJourney } from './ring-journey'
 import { makeRingMaterials } from './ring-materials'
 import { SocialParticles } from './social-particles'
@@ -18,10 +20,10 @@ export function Rings({ start, ...props }: { journey: React.RefObject<Journey>; 
   const [assets, setAssets] = useState<RingAssets | null>(null)
   useEffect(() => {
     let cancelled = false, loaded: RingAssets | undefined
-    void loadRingAssets(gl).then(result => {
-      if (cancelled) { result.dispose(); return }
-      loaded=result; startTransition(()=>setAssets(result))
-    }).catch(error => { if (!cancelled) console.error('Ring assets:',error) })
+    void keepTrying(() => loadRingAssets(gl), sectionFailed('rings'), () => cancelled).then(result => {
+      if (cancelled) result?.dispose()
+      else if (result) { loaded=result; startTransition(()=>setAssets(result)) }
+    })
     return () => { cancelled=true; loaded?.dispose() }
   },[gl])
   return start && assets ? <RingPassage {...props} assets={assets} /> : null
@@ -57,12 +59,12 @@ function RingPassage({ assets, journey, noise, reduced }: { assets: RingAssets; 
     const { outerMap,outerGlow,innerMap,innerGlow,floorMap,clouds,triangles,volumes,blue,scroll }=assets
     const uploads=[outerMap,outerGlow,innerMap,innerGlow,floorMap,clouds,triangles,...volumes,...simulation.sources,blue,scroll].map(texture=>()=>gl.initTexture(texture))
     // Upload every ring, floor and particle shader before entering the passage.
-    lifetime.preparation=Promise.all([simulation.compile(gl),prepareSection(gl,warmScene,warmCamera,uploads,stopped)]).then(()=>inTurn(simulation.rehearsal(gl),stopped)).then(()=>{
+    lifetime.preparation=Promise.all([simulation.compile(gl),prepareSection(gl,warmScene,warmCamera,uploads,stopped)]).then(()=>inTurn(simulation.rehearsal(gl),stopped)).catch(error=>{if(!cancelled)console.error('Ring shader preparation:',error)}).then(()=>{
       if(cancelled)return
       simulation.clear()
-      gl.domElement.closest('#app')?.setAttribute('data-rings-ready','true')
+      sectionReady(gl.domElement.closest('#app'),'rings')
       invalidate()
-    }).catch(error=>{if(!cancelled)console.error('Ring shader preparation:',error)})
+    })
     return ()=>{cancelled=true}
   },[assets,gl,lifetime,invalidate,simulation])
   useEffect(()=>{

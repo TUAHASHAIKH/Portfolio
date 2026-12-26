@@ -9,6 +9,8 @@ import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { createRef, startTransition, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as THREE from 'three'
 import { loadCrystalAssets, type CrystalAssets } from './crystal-assets'
+import { keepTrying } from './keep-trying'
+import { sectionFailed, sectionReady } from './scene-readiness'
 import { CRYSTAL_KINDS, crystalJourney, crystalPose, journeyView, type Journey } from './journey'
 import { ringJourney } from './ring-journey'
 import { useCrystalFrost, type CrystalInteraction } from './crystal-frost'
@@ -151,13 +153,15 @@ function CrystalView({ assets, journey, reduced }: { assets: CrystalAssets; jour
     warmScene.add(backdrop)
     const textures=[assets.grade,assets.mist,assets.triangles,assets.advect,assets.coreMap,assets.environment,...surfaces.flatMap(({normal,roughness})=>[normal,roughness])]
     const uploads=[()=>{gl.initRenderTarget(buffer);gl.initRenderTarget(backBuffer)},...textures.map(texture=>()=>gl.initTexture(texture))]
-    // Compile both permanent face variants before either is needed on scroll.
-    materialLifetime.preparation=prepareSection(gl,warmScene,warmCamera,uploads,()=>cancelled).then(()=>{
+    // Compile both permanent face variants before either is needed on scroll. Without
+    // this the crystals still appear, only less smoothly.
+    materialLifetime.preparation=prepareSection(gl,warmScene,warmCamera,uploads,()=>cancelled).catch(error=>{if(!cancelled)console.error('Crystal shader preparation:',error)}).then(()=>{
+      plane.dispose()
       if(cancelled)return
-      gl.domElement.closest('#app')?.setAttribute('data-crystal-ready','true')
+      sectionReady(gl.domElement.closest('#app'),'crystal')
       window.dispatchEvent(new Event('portfolio:crystal-ready'))
       invalidate()
-    }).catch(error=>{if(!cancelled)console.error('Crystal shader preparation:',error)}).finally(()=>plane.dispose())
+    })
     return ()=>{cancelled=true}
   },[gl,assets,surfaces,buffer,backBuffer,materials,materialLifetime,invalidate])
   useFrame(({ gl, scene, camera }) => {
@@ -290,10 +294,10 @@ export function Crystal({ journey, reduced, start, onLoaded }: { journey: RefObj
   const [assets, setAssets] = useState<CrystalAssets | null>(null)
   useEffect(() => {
     let cancelled = false, loaded: CrystalAssets | null = null
-    loadCrystalAssets(gl).then(result => {
-      if (cancelled) result.dispose()
-      else { loaded = result; startTransition(() => { setAssets(result); onLoaded(true) }) }
-    }).catch(error => { if (!cancelled) { console.error('Crystal:', error); document.querySelector('#app')?.setAttribute('data-crystal-error', 'true') } })
+    void keepTrying(() => loadCrystalAssets(gl), sectionFailed('crystal'), () => cancelled).then(result => {
+      if (cancelled) result?.dispose()
+      else if (result) { loaded = result; startTransition(() => { setAssets(result); onLoaded(true) }) }
+    })
     return () => { cancelled = true; loaded?.dispose() }
   }, [gl, onLoaded])
   return start && assets && <CrystalView assets={assets} journey={journey} reduced={reduced} />
