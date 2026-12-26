@@ -279,16 +279,18 @@ test('the simulation keeps all 150,000 contact grains in buffers of the size the
 
 // A 60 Hz screen fed by a device whose GPU time grows with the pixels it draws.
 // `cap` is the shortest frame the browser itself allows, in milliseconds.
-function runDevice(budget, seconds, gpu, { script = 3, cap = 1000 / 60, minimum = .6 } = {}) {
-  const result = { changes: 0, late: 0, frames: 0 }
+// `overdue` is how long after the deadline a busy processor gets round to asking.
+function runDevice(budget, seconds, gpu, { script = 3, cap = 1000 / 60, minimum = .6, overdue = 0 } = {}) {
+  const result = { changes: 0, late: 0, frames: 0, coarse: 0 }
   for (let time = 0; time < seconds;) {
     const work = script + gpu(budget.scale, time), scale = budget.scale
     const delta = Math.max(cap, Math.ceil(Math.max(script, work - script) / (1000 / 60) - 1e-6) * 1000 / 60) / 1000
     const deadline = gpuDeadline(budget)
-    if (deadline) recordGpu(budget, script >= deadline ? budget.late > 0 : work <= deadline)
+    if (script < deadline) recordGpu(budget, work <= deadline + overdue, overdue)
     adaptResolution(budget, delta, minimum, true)
     if (budget.scale !== scale) result.changes++
     if (delta > .0205) result.late++
+    if (budget.scale < 1) result.coarse++
     result.frames++
     time += delta
   }
@@ -345,12 +347,30 @@ test('an overloaded GPU reaches a sustainable resolution quickly and then stays 
 })
 
 test('resolution is not spent on lateness that fewer pixels cannot fix', () => {
-  // A power saver that halves the frame rate, then a script that fills the frame.
-  for (const options of [{ cap: 1000 / 30 }, { script: 24 }]) {
+  // A power saver that halves the frame rate.
+  const saver = frameBudget()
+  assert.equal(runDevice(saver, 20, () => 8, { cap: 1000 / 30 }).coarse, 0)
+  // Scripts that fill the frame, or leave no time to ask. That takes a try to find
+  // out, a second long, and the tries become rare.
+  for (const options of [{ script: 24 }, { script: 14, cap: 1000 / 30, overdue: 12 }]) {
     const budget = frameBudget()
-    runDevice(budget, 20, () => 8, options)
+    const { coarse, frames } = runDevice(budget, 120, scale => 8 * scale * scale, options)
     assert.equal(budget.scale, 1)
+    assert(coarse > 0 && coarse / frames < .06, `${coarse} of ${frames} frames`)
   }
+})
+test('a slow processor that asks its slow GPU too late finds out by trying', () => {
+  const budget = frameBudget(), slow = { script: 12, overdue: 25 }, cost = scale => 2 + 24 * scale * scale
+  runDevice(budget, 3, cost, slow)
+  assert(budget.scale < .8 && budget.scale >= .75, String(budget.scale))
+  const { changes, late } = runDevice(budget, 2, cost, slow)
+  assert.equal(changes, 0);assert.equal(late, 0)
+  // It takes the resolution back once in a while, and less and less often.
+  const { late: lost, frames } = runDevice(budget, 180, cost, slow)
+  assert(lost / frames < .03, `${lost} of ${frames} frames late`)
+  // When the load has gone, it stays there.
+  runDevice(budget, 260, scale => 4 * scale * scale, slow)
+  assert.equal(budget.scale, 1)
 })
 
 test('sections of different weight settle on one resolution instead of alternating', () => {

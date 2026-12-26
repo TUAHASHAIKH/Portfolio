@@ -603,16 +603,16 @@ function FrameBudget({ reduced }: { reduced: boolean }) {
   useFrame(() => {
     const deadline = reduced ? 0 : gpuDeadline(budget)
     if (!deadline) return
-    const context = gl.getContext() as WebGL2RenderingContext, spent = performance.now() - began.current
-    // The script alone used the whole frame, so its lateness is not the GPU's.
-    if (spent >= deadline) { recordGpu(budget, budget.late > 0); return }
+    const context = gl.getContext() as WebGL2RenderingContext, due = began.current + deadline, left = due - performance.now()
+    // The script alone used the whole frame. Waiting for the GPU may be part of that.
+    if (left <= 0) return
     const drawn = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0)
     if (!drawn) return
     context.flush()
     setTimeout(() => {
-      recordGpu(budget, context.getSyncParameter(drawn, context.SYNC_STATUS) === context.SIGNALED)
+      recordGpu(budget, context.getSyncParameter(drawn, context.SYNC_STATUS) === context.SIGNALED, performance.now() - due)
       context.deleteSync(drawn)
-    }, deadline - spent)
+    }, left)
   }, 2)
   return null
 }
