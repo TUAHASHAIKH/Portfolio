@@ -25,11 +25,12 @@ const develop = `
   uniform float crystalMix;
   uniform float ringMix;
   vec3 lookup(vec3 point){
-    vec3 at=(point+.5)/32.;
+    vec3 at=(point+.5)/32.,tone;
     // At either end of the blend only one table contributes.
-    if(crystalMix<=0.)return texture(grade,at).rgb;
-    if(crystalMix>=1.)return texture(crystalGrade,at).rgb;
-    return mix(texture(grade,at).rgb,texture(crystalGrade,at).rgb,crystalMix);
+    if(crystalMix<=0.)tone=texture(grade,at).rgb;
+    else if(crystalMix>=1.)tone=texture(crystalGrade,at).rgb;
+    else tone=mix(texture(grade,at).rgb,texture(crystalGrade,at).rgb,crystalMix);
+    return tone;
   }
   vec3 interpolateGrade(vec3 color){
     vec3 point=clamp(color,0.,1.)*31.;
