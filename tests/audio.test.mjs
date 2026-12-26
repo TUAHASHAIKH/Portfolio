@@ -54,7 +54,7 @@ test('detail glitch bursts start and finish quietly and cannot remain active', (
 test('audio defaults on, reuses loops, throttles beeps, mutes cues, and retries missing files', async () => {
   const originalFetch = globalThis.fetch, originalContext = globalThis.AudioContext, originalDocument = globalThis.document
   const contexts = [], requests = [], automation = []
-  let fail = true, autoplayBlocked = true, unpacking = 0, together = 0
+  let fail = true, autoplayBlocked = true, unpacking = 0, together = 0, loading = 0, atOnce = 0
   class FakeContext {
     currentTime = 1
     state = 'suspended'
@@ -77,7 +77,13 @@ test('audio defaults on, reuses loops, throttles beeps, mutes cues, and retries 
   }
   globalThis.AudioContext = FakeContext
   globalThis.document = { hidden: false }
-  globalThis.fetch = async url => { requests.push(url); return { ok: !(fail && url.endsWith('logo.ogg')), status: 404, arrayBuffer: async () => new ArrayBuffer(8) } }
+  globalThis.fetch = async (url, { priority }) => {
+    requests.push(url); assert.equal(priority, 'low', 'The scene is loaded first')
+    atOnce = Math.max(atOnce, ++loading)
+    await new Promise(resolve => setImmediate(resolve))
+    loading--
+    return { ok: !(fail && url.endsWith('logo.ogg')), status: 404, arrayBuffer: async () => new ArrayBuffer(8) }
+  }
   const audio = new PortfolioAudio()
   try {
     audio.cue('logo'); audio.update(2, 1 / 60)
@@ -86,6 +92,7 @@ test('audio defaults on, reuses loops, throttles beeps, mutes cues, and retries 
     await Promise.race([audio.enable(), new Promise((_,reject)=>setTimeout(()=>reject(new Error('Loading waited for autoplay permission')),2000))])
     assert.equal(audio.snapshot().failed, true)
     assert.equal(together, 1, 'Recordings are unpacked one at a time')
+    assert.equal(atOnce, 2, 'Sound leaves the connection to the scene')
     const context = contexts[0]
     assert.equal(context.state, 'suspended', 'Blocked autoplay must not prevent decoding')
     assert.equal(audio.snapshot().loading, false)

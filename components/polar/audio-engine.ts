@@ -106,28 +106,31 @@ export class PortfolioAudio {
 
   private async load() {
     const context = this.context!, master = this.master!, generation = this.generation
-    const controller = this.controller = new AbortController()
+    const { signal } = this.controller = new AbortController()
     const names = Object.keys(AUDIO_TRACKS) as SoundName[]
-    // Bound the downloads so that they leave room for the scene's.
-    for (let offset = 0; offset < names.length; offset += 3) {
-      if (controller.signal.aborted) return
-      await Promise.allSettled(names.slice(offset, offset + 3).map(async name => {
-        if (this.tracks.has(name)) return
-        const spec = AUDIO_TRACKS[name]
-        const response = await fetch(`/audio/${spec.file}.ogg`, { signal: controller.signal })
-        if (!response.ok) throw new Error(`Audio: ${response.status}`)
-        const buffer = await this.unpack(context, await response.arrayBuffer())
-        if (generation !== this.generation) return
-        const gain = context.createGain()
-        gain.gain.value = spec.volume
-        gain.connect(master)
-        const track: Track = { buffer, gain, level: spec.volume }
-        this.tracks.set(name, track)
-        if (spec.loop) this.start(name, track)
-        this.playbackChanged()
-        this.mix()
-      }))
+    const fetchTrack = async (name: SoundName) => {
+      const spec = AUDIO_TRACKS[name]
+      const response = await fetch(`/audio/${spec.file}.ogg`, { signal, priority: 'low' })
+      if (!response.ok) throw new Error(`Audio: ${response.status}`)
+      const buffer = await this.unpack(context, await response.arrayBuffer())
+      if (generation !== this.generation) return
+      const gain = context.createGain()
+      gain.gain.value = spec.volume
+      gain.connect(master)
+      const track: Track = { buffer, gain, level: spec.volume }
+      this.tracks.set(name, track)
+      if (spec.loop) this.start(name, track)
+      this.playbackChanged()
+      this.mix()
     }
+    // Crystals and rings still load at this time, and scrolling waits for them. So the
+    // loops take turns, and so do the cues, which are short and get their own queue.
+    await Promise.all([true, false].map(async loops => {
+      for (const name of names) {
+        if (signal.aborted) return
+        if (AUDIO_TRACKS[name].loop === loops && !this.tracks.has(name)) await fetchTrack(name).catch(() => {})
+      }
+    }))
   }
 
   private start(name: SoundName, track: Track) {
