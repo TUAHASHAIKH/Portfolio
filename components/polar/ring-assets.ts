@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import type { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { acquireDecoders } from './asset-decoders'
 import { socialMasks } from './social-links'
 
@@ -13,7 +12,7 @@ type ParticleShapes = {
 // Decode independently of the landing scene. One decoder worker keeps scrolling
 // responsive while these assets are prepared in the background.
 export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, loadPacked, release } = acquireDecoders(renderer)
+  const { loadGeometry, loadTexture, answered, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
   // The particle shapes take the longest. Three of them are icons that need no
   // download, so their worker makes those while the sculpture is on its way.
@@ -26,19 +25,12 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
   worker.postMessage({ masks }, masks.map(mask => mask.buffer))
   const dispose = () => { worker.terminate(); resources.forEach(item => item.dispose()); release() }
   async function geometry(name: string, attributes: string[]) {
-    const response = await fetch(`/scene/geometry/${name}.drc`)
-    if (!response.ok) throw new Error(`Could not load ${name}`)
-    const decoder = draco as DRACOLoader & { decodeGeometry: (buffer: ArrayBuffer, config: object) => Promise<THREE.BufferGeometry> }
-    const result = await decoder.decodeGeometry(await response.arrayBuffer(), {
-      attributeIDs: Object.fromEntries(attributes.map((key, index) => [key, index])),
-      attributeTypes: Object.fromEntries(attributes.map(key => [key, 'Float32Array'])),
-      useUniqueIDs: true, vertexColorSpace: THREE.LinearSRGBColorSpace,
-    })
+    const result = await loadGeometry(name, attributes)
     result.computeBoundingSphere(); resources.push(result)
     return result
   }
   async function texture(name: string, repeat = false, data = false) {
-    const url = `/scene/textures/${name}.ktx2`, result = (await (data ? loadPacked(url) : ktx.loadAsync(url))).clone()
+    const result = (await loadTexture(name, data)).clone()
     result.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace
     if (repeat) result.wrapS = result.wrapT = THREE.RepeatWrapping
     result.needsUpdate = true; resources.push(result)
@@ -47,7 +39,7 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
   async function particles(volume: THREE.Texture) {
     const image = volume.image as { data: Uint8Array; width: number }, data = image.data.slice()
     worker.postMessage({ data, size: image.width }, [data.buffer])
-    const { positions, normals, particleUv, bounds, social, images } = await made
+    const { positions, normals, particleUv, bounds, social, images } = await answered(made)
     worker.terminate()
     const core = new THREE.BufferGeometry(), volumes = [volume]
     resources.push(core)
@@ -78,5 +70,5 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
     ])
     release()
     return { outer, inner, plasma, floor, outerMap, outerGlow, innerMap, innerGlow, floorMap, clouds, triangles, ...grains, blue, scroll, dispose }
-  } catch (error) { dispose(); throw error }
+  } catch (error) { release(true); dispose(); throw error }
 }

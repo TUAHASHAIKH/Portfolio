@@ -9,7 +9,7 @@ const modules = new Map()
 async function load(name) {
   if (modules.has(name)) return modules.get(name)
   const source = await readFile(new URL(`../components/polar/${name}.ts`, import.meta.url), 'utf8')
-  let code = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.ESNext}}).outputText
+  let code = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
   for (const match of [...code.matchAll(/from ['"]([^'"]+)['"]/g)]) {
     const spec = match[1]
     const url = spec.startsWith('./') ? await load(spec.slice(2)) : import.meta.resolve(spec)
@@ -31,6 +31,7 @@ const { decodeCrystalEnvironment } = await import(await load('crystal-environmen
 const { makeIce } = await import(await load('crystal-ice'))
 const { blockRaycast } = await import(await load('block-raycast'))
 const { directPasses } = await import(await load('direct-passes'))
+const { patience } = await import(await load('keep-trying'))
 
 test('blur passes are only repeated directly once three has drawn them, in order and with their latest settings', () => {
   const calls=[],kept=new Map()
@@ -87,6 +88,24 @@ test('the pointer finds the same spots on the ice as a test of every triangle', 
   assert.ok(found>150,`${found} hits`)
   assert.ok(cost[1]<cost[0]/10,`${cost[1]} of ${cost[0]} corners read`)
   assert.deepEqual(geometry.drawRange,{start:0,count:Infinity},'the mesh must still be drawn whole')
+})
+
+test('silent workers are given up on together, but slow ones and a page in the background are not', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  globalThis.document={hidden:false};t.after(()=>{delete globalThis.document})
+  const arrive=async()=>{for(let i=0;i<5;i++)await null},tick=async seconds=>{for(let i=0;i<seconds;i++){await arrive();t.mock.timers.tick(1000);await arrive()}}
+  const answered=patience(10),answers=[]
+  const ask=name=>{let answer,refuse;answered(new Promise((resolve,reject)=>{answer=resolve;refuse=reject})).then(value=>answers.push(`${name}: ${value}`),error=>answers.push(`${name}: ${error.message}`));return {answer,refuse}}
+  const slow=ask('slow'),next=ask('next'),silent=ask('silent'),stuck=ask('stuck')
+  await tick(9);slow.answer('done')
+  // Every answer shows that the others are still being worked on.
+  await tick(9);next.refuse(new Error('damaged'))
+  await tick(9);assert.deepEqual(answers,['slow: done','next: damaged'])
+  document.hidden=true;await tick(60);document.hidden=false
+  assert.equal(answers.length,2,'A sleeping page does not count')
+  await tick(1);assert.deepEqual(answers.slice(2),['silent: A worker stopped answering','stuck: A worker stopped answering'])
+  silent.answer('too late');await tick(20);assert.equal(answers.length,4)
+  const later=ask('later');await tick(9);later.answer('done');await tick(1);assert.equal(answers.at(-1),'later: done')
 })
 
 test('textures unpacked away from the page are the same files with plain pixels', async () => {

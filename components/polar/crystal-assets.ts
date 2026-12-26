@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import type { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { acquireDecoders } from './asset-decoders'
 import { blockRaycast } from './block-raycast'
 import { loadCrystalEnvironment } from './crystal-environment'
@@ -26,20 +25,12 @@ function fillCrystalPit(geometry: THREE.BufferGeometry) {
 
 // This section loads independently, so an unavailable crystal never prevents the hero loading.
 export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, loadPacked, release } = acquireDecoders(renderer)
+  const { loadGeometry, loadTexture, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
   const dispose = () => { resources.forEach(item => item.dispose()); release() }
   async function geometry(name: string) {
-    const response = await fetch(`/scene/geometry/${name}.drc`)
-    if (!response.ok) throw new Error(`Could not load ${name}`)
     const isCrystal = name === 'crystal' || name.endsWith('-crystal')
-    const attributes = isCrystal ? ['position','normal','uv','uv1'] : ['position','normal','uv']
-    const decoder = draco as DRACOLoader & { decodeGeometry: (buffer: ArrayBuffer, config: object) => Promise<THREE.BufferGeometry> }
-    const result = await decoder.decodeGeometry(await response.arrayBuffer(), {
-      attributeIDs: Object.fromEntries(attributes.map((key,index)=>[key,index])),
-      attributeTypes: Object.fromEntries(attributes.map(key=>[key,'Float32Array'])),
-      useUniqueIDs: true, vertexColorSpace: THREE.LinearSRGBColorSpace,
-    })
+    const result = await loadGeometry(name, isCrystal ? ['position','normal','uv','uv1'] : ['position','normal','uv'])
     resources.push(result)
     if(name==='crystal')fillCrystalPit(result)
     result.computeBoundingBox()
@@ -48,7 +39,7 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     return Object.assign(result, { raycast: blockRaycast(result) })
   }
   async function texture(name: string, color = false, packed = false) {
-    const url = `/scene/textures/${name}.ktx2`, result = (await (packed ? loadPacked(url) : ktx.loadAsync(url))).clone()
+    const result = (await loadTexture(name, packed)).clone()
     result.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace
     result.magFilter = THREE.LinearFilter
     result.minFilter = result.mipmaps.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
@@ -74,5 +65,5 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     return { geometry: geometryMap, core, normal, roughness, coreMap, environment: environment.texture, grade, mist, triangles, advect,
       projects: { geometry: projectsGeometry, normal: projectsNormal, roughness: projectsRoughness },
       about: { geometry: aboutGeometry, normal: aboutNormal, roughness: aboutRoughness }, dispose }
-  } catch (error) { dispose(); throw error }
+  } catch (error) { release(true); dispose(); throw error }
 }

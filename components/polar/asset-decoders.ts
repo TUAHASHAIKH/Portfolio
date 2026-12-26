@@ -1,9 +1,22 @@
 import type * as THREE from 'three'
+import { LinearSRGBColorSpace } from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
+import { patience } from './keep-trying'
 
-type Pool = { draco: DRACOLoader; ktx: KTX2Loader; unpacker?: ReturnType<typeof startUnpacker>; users: number; idle?: ReturnType<typeof setTimeout> }
+// Three exposes this task API at runtime, but its companion typings omit it.
+type GeometryDecoder = DRACOLoader & { decodeGeometry(buffer: ArrayBuffer, config: object): Promise<THREE.BufferGeometry> }
+type Pool = {
+  draco: GeometryDecoder; ktx: KTX2Loader; unpacker?: ReturnType<typeof startUnpacker>; unpacks: boolean
+  answered: ReturnType<typeof patience>; users: number; idle?: ReturnType<typeof setTimeout>
+}
 const pools = new WeakMap<THREE.WebGLRenderer, Pool>()
+
+async function download(url: string) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`Could not load ${url}`)
+  return response.arrayBuffer()
+}
 
 // See texture-worker.ts.
 function startUnpacker() {
@@ -35,9 +48,9 @@ export function acquireDecoders(renderer: THREE.WebGLRenderer) {
   let pool = pools.get(renderer)
   if (!pool) {
     pool = {
-      draco: new DRACOLoader().setDecoderPath('/scene/draco/').setWorkerLimit(1),
+      draco: new DRACOLoader().setDecoderPath('/scene/draco/').setWorkerLimit(1) as GeometryDecoder,
       ktx: new KTX2Loader().setTranscoderPath('/scene/basis/').setWorkerLimit(2).detectSupport(renderer),
-      users: 0,
+      unpacks: true, answered: patience(), users: 0,
     }
     pools.set(renderer, pool)
   }
@@ -45,26 +58,41 @@ export function acquireDecoders(renderer: THREE.WebGLRenderer) {
   clearTimeout(current.idle)
   current.users++
   let released = false
-  // For the textures stored as plain pixels under Zstandard packing.
-  const loadPacked = async (url: string): Promise<THREE.Texture> => {
-    try {
-      const response = await fetch(url)
-      if (!response.ok) throw new Error(`Could not load ${url}`)
-      const file = await (current.unpacker ??= startUnpacker()).unpack(await response.arrayBuffer())
-      return await new Promise<THREE.Texture>((resolve, reject) => current.ktx.parse(file, resolve, reject))
+  const loadGeometry = async (name: string, attributes: string[]) => current.answered(current.draco.decodeGeometry(await download(`/scene/geometry/${name}.drc`), {
+    attributeIDs: Object.fromEntries(attributes.map((key, index) => [key, index])),
+    attributeTypes: Object.fromEntries(attributes.map(key => [key, key === 'batchId' ? 'Uint16Array' : 'Float32Array'])),
+    useUniqueIDs: true,
+    vertexColorSpace: LinearSRGBColorSpace,
+  }))
+  const decode = (file: ArrayBuffer) => current.answered(new Promise<THREE.Texture>((resolve, reject) => current.ktx.parse(file, resolve, reject)))
+  // Packed ones are stored as plain pixels under Zstandard packing.
+  const loadTexture = async (name: string, packed = false) => {
+    const url = `/scene/textures/${name}.ktx2`
+    let file = await download(url)
+    if (packed && current.unpacks) try {
+      file = await current.answered((current.unpacker ??= startUnpacker()).unpack(file))
     } catch {
       // Without a module worker, three unpacks it on the main thread as it always did.
-      return current.ktx.loadAsync(url)
+      current.unpacks = false
+      file = await download(url)
     }
+    return decode(file)
   }
-  return { draco: current.draco, ktx: current.ktx, loadPacked, release: () => {
+  return { loadGeometry, loadTexture, answered: current.answered, release: (failed = false) => {
     if (released) return
     released = true
-    if (--current.users) return
+    current.users--
+    // These decoders may be broken for good: three keeps a failed download, and one
+    // without memory stays silent. Whoever tries again gets new ones.
+    if (failed && pools.get(renderer) === current) pools.delete(renderer)
+    if (current.users) return
+    const close = () => {
+      current.draco.dispose(); current.ktx.dispose(); current.unpacker?.dispose()
+      if (pools.get(renderer) === current) pools.delete(renderer)
+    }
     // Reuse the decoder code and workers across the staged sections, then
     // release idle workers. Never dispose a decoder while another load uses it.
-    current.idle = setTimeout(() => {
-      current.draco.dispose(); current.ktx.dispose(); current.unpacker?.dispose(); pools.delete(renderer)
-    }, 30000)
+    if (pools.get(renderer) === current) current.idle = setTimeout(close, 30000)
+    else close()
   } }
 }
