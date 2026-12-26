@@ -4,7 +4,7 @@
 // HTML. The support check below still mounts WebGL only in the browser, while
 // crystals and rings remain lazy-loaded inside the scene.
 import App3D from './scene'
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ThemeToggle } from './theme'
 import { Wordmark } from './wordmark'
 import { crystalCenter, isCrystalKind, JOURNEY_END, type Journey } from './journey'
@@ -13,10 +13,13 @@ import { SocialControls } from './social-controls'
 import { scrollToJourney, journeyToScroll, reverseScrollTarget } from './scroll-path'
 import { boundedScrollTarget, ownsNavigationKey, wheelPixels } from './scroll-input'
 import { journeyDistance } from './journey-distance'
-import { portfolioAudio } from './audio-engine'
-import { useSoundscape } from './use-soundscape'
+import { SoundStatus, SoundToggle } from './sound-toggle'
 import { GlitchEffects } from './glitch-effects'
 import { hasGraphics } from './graphics'
+
+// Going through the whole scene takes a phone several frames, and nothing in it
+// depends on whether the loading screen is still up.
+const Scene = memo(App3D)
 
 function Fallback() {
   return <div className="fallback"><p>The expedition needs WebGL 2.<br />Try a browser with hardware acceleration enabled.</p></div>
@@ -32,10 +35,9 @@ class SceneBoundary extends Component<{ children: ReactNode; onFailure: () => vo
 export function PolarExperience() {
   const [ready, setReady] = useState(false)
   const [supported, setSupported] = useState<boolean | null>(null)
-  const audioState = useSoundscape()
-  const sound = audioState.playing
   const [reducedMotion, setReducedMotion] = useState(false)
   const journey = useRef<Journey>({ target: 0, value: 0 })
+  const onReady = useCallback(() => setReady(true), []), onLoading = useCallback(() => setReady(false), [])
 
   useEffect(() => {
     if (ready) window.dispatchEvent(new Event('portfolio:scene-ready'))
@@ -209,7 +211,7 @@ export function PolarExperience() {
   return <div className="journey-track"><main id="app" data-loading={ready ? undefined : true}>
     <GlitchEffects />
     <div id="webgl" aria-hidden="true">
-      {supported === false ? <Fallback /> : supported && <SceneBoundary onFailure={() => setReady(true)}><App3D onReady={() => setReady(true)} onLoading={() => setReady(false)} reducedMotion={reducedMotion} journey={journey} /></SceneBoundary>}
+      {supported === false ? <Fallback /> : supported && <SceneBoundary onFailure={onReady}><Scene onReady={onReady} onLoading={onLoading} reducedMotion={reducedMotion} journey={journey} /></SceneBoundary>}
     </div>
     <div className="vignette" />
     <div id="ice-measurements" aria-hidden="true" />
@@ -229,14 +231,11 @@ export function PolarExperience() {
     </aside>
     <footer className="bottom-bar">
       <ThemeToggle />
-      <button className="sound-toggle" onClick={() => void portfolioAudio.toggle()} aria-pressed={sound} aria-busy={audioState.loading} aria-label={sound ? 'Mute all sounds' : 'Enable scene sounds and music'} data-sound="short" data-glitch-trigger>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M11 4 5 9H2v6h3l6 5V4Z" />{sound ? <><path d="M15 8c2 2 2 6 0 8M18 5c4 4 4 10 0 14" /></> : <path d="m16 9 6 6m0-6-6 6" />}</svg>
-        <span>Sound: {audioState.blocked ? 'Enable' : audioState.loading && !sound ? 'Loading' : sound ? 'On' : 'Off'}</span>
-      </button>
+      <SoundToggle />
     </footer>
     {/* After the header and buttons: over a separate layer they would each need one too. */}
     <div className="crystal-atmosphere" aria-hidden="true"><span>DESIGN / ENGINEERING</span><span>01 / SYSTEMS</span></div>
-    <span className="sr-only" role="status">{audioState.failed ? 'Some sounds could not load. Toggle sound to retry.' : audioState.blocked ? 'Your browser requires a click or tap to start sound.' : ''}</span>
+    <SoundStatus />
     <div id="loader" data-ready={ready} role="status" aria-live="polite" aria-label={ready ? 'Scene ready' : 'Preparing the landscape'}>
       <span className="loader-name">TUAHA SHAIKH</span><span className="ascii" aria-hidden="true">---===+++===---</span><span className="loader-caption">ASSEMBLING A SMALL WORLD</span>
     </div>
