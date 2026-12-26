@@ -16,6 +16,7 @@ import { journeyDistance } from './journey-distance'
 import { portfolioAudio } from './audio-engine'
 import { useSoundscape } from './use-soundscape'
 import { GlitchEffects } from './glitch-effects'
+import { hasGraphics } from './graphics'
 
 function Fallback() {
   return <div className="fallback"><p>The expedition needs WebGL 2.<br />Try a browser with hardware acceleration enabled.</p></div>
@@ -195,11 +196,9 @@ export function PolarExperience() {
   }, [])
 
   useEffect(() => {
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('webgl2')
-    setSupported(Boolean(context))
-    context?.getExtension('WEBGL_lose_context')?.loseContext()
-    if (!context) setReady(true)
+    const graphics = hasGraphics()
+    setSupported(graphics)
+    if (!graphics) setReady(true)
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
     const sync = () => setReducedMotion(preference.matches)
     sync()

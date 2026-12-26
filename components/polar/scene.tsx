@@ -7,7 +7,7 @@ import { skyUniforms } from './sky-motion'
 import { bakeSkyLattice } from './sky-lattice'
 import { addEffect, Canvas, events, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
-import { lazy, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, lazy, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { loadPolarAssets, type PolarAssets } from './assets'
 import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
@@ -17,6 +17,8 @@ import { PostPipeline } from './post-pipeline'
 import { adaptResolution, drawnRatio, frameBudget, gpuDeadline, recordGpu, resolution } from './resolution'
 import { isSettled, readyJourneyTarget, sectionFailed } from './scene-readiness'
 import { keepTrying } from './keep-trying'
+import { closeDecoders } from './asset-decoders'
+import { hasGraphics } from './graphics'
 import { followDisplay } from './frame-clock'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
@@ -500,6 +502,7 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl])
   useEffect(() => rehearseParticles(gl), [gl])
+  useEffect(() => () => closeDecoders(gl), [gl])
   if (failed) return <Html center><p className="scene-error">The landscape could not load. Please refresh.</p></Html>
   return assets && <World assets={assets} onReady={onReady} reduced={reduced} journey={journey} />
 }
@@ -507,24 +510,43 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
 export default function App3D({ onReady, onLoading, reducedMotion, journey }: { onReady: () => void; onLoading: () => void; reducedMotion: boolean; journey: React.RefObject<Journey> }) {
   const [visible, setVisible] = useState(true)
   const [recovery, setRecovery] = useState(0)
-  const [contextFailed, setContextFailed] = useState(false)
+  const [waiting, setWaiting] = useState(false)
+  const [interrupted, setInterrupted] = useState(false)
+  const lost = useRef(-Infinity)
+  const rebuild = () => { onLoading(); setWaiting(false); setInterrupted(false); setRecovery(value => value + 1) }
   const recover = () => {
-    const app = document.querySelector<HTMLElement>('#app')
+    const app = document.querySelector<HTMLElement>('#app'), again = performance.now() - lost.current < 60000
     if (app) for (const key of ['heroReady','crystalReady','ringsReady','crystalError','ringsError']) delete app.dataset[key]
-    if (recovery > 0) { setContextFailed(true); onReady(); return }
-    onLoading()
-    setRecovery(value => value + 1)
+    lost.current = performance.now()
+    // Phones take the graphics away whenever they need them elsewhere. Twice in a
+    // minute means that this one cannot spare them now, so leave it to the visitor.
+    if (again) { setInterrupted(true); onReady() } else { onLoading(); setWaiting(true) }
   }
+  useEffect(() => {
+    if (!waiting) return
+    let timer: ReturnType<typeof setTimeout>, refused = 0
+    const attempt = () => {
+      if (!document.hidden) {
+        if (hasGraphics()) { rebuild(); return }
+        if (++refused === 4) { setInterrupted(true); onReady() }
+      }
+      timer = setTimeout(attempt, 1500)
+    }
+    attempt()
+    return () => clearTimeout(timer)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting])
   useEffect(() => {
     const update = () => setVisible(!document.hidden)
     document.addEventListener('visibilitychange', update)
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
-  if (contextFailed) return <div className="fallback"><p>Graphics were interrupted.<br /><button onClick={() => { onLoading(); setContextFailed(false); setRecovery(0) }}>Reload the scene</button></p></div>
+  if (interrupted) return <div className="fallback"><p>Graphics were interrupted.<br /><button onClick={() => { if (hasGraphics()) rebuild(); else location.reload() }}>Reload the scene</button></p></div>
+  if (waiting) return null
   // The scene is drawn into the composer's own depth-tested HDR buffer; only a
   // full-screen triangle ever reaches the canvas. Multisampling, depth and
   // stencil storage there cost memory and a resolve per frame and change no pixel.
-  return <Canvas key={recovery} events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'} onCreated={({ gl }) => {
+  return <SceneAttempt key={recovery} onFailure={recover}><Canvas events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'} onCreated={({ gl }) => {
     // Asking every new shader for its messages waits for the graphics chip three times.
     gl.debug.checkShaderErrors = process.env.NODE_ENV !== 'production'
   }}>
@@ -537,7 +559,15 @@ export default function App3D({ onReady, onLoading, reducedMotion, journey }: { 
     <ThemeLighting reduced={reducedMotion} />
     <JourneyMotion journey={journey} reduced={reducedMotion} />
     <SceneController onReady={onReady} reduced={reducedMotion} journey={journey} />
-  </Canvas>
+  </Canvas></SceneAttempt>
+}
+
+// A canvas that gets no graphics after all is one more interruption.
+class SceneAttempt extends Component<{ children: ReactNode; onFailure: () => void }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch() { this.props.onFailure() }
+  render() { return this.state.failed ? null : this.props.children }
 }
 
 function ContextRecovery({ recover }: { recover: () => void }) {

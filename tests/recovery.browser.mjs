@@ -54,4 +54,28 @@ try{
   assert.equal(page.errors.length,1,'One report of the section that was given up on')
   page.errors.length=0
   console.log('PASS a missing section neither blocks the journey nor stays missing')
+
+  // Phones take the graphics away, and may not give them back at once.
+  const loader=()=>page.evaluate("document.querySelector('#loader').dataset.ready"),message=()=>page.evaluate("document.querySelector('.fallback')?.innerText||''")
+  await page.evaluate(`
+    const getContext=HTMLCanvasElement.prototype.getContext;window.refused=0;window.graphicsBack=false;
+    HTMLCanvasElement.prototype.getContext=function(kind,...rest){if(kind==='webgl2'&&!graphicsBack){refused++;return null}return getContext.call(this,kind,...rest)};
+    window.lose=()=>{graphicsBack=true;const context=document.querySelector('#webgl canvas').getContext('webgl2');graphicsBack=false;context.getExtension('WEBGL_lose_context').loseContext()};
+    lose()`)
+  await until(async()=>await loader()==='false','The loading screen returns while the browser keeps the graphics')
+  assert.equal(await message(),'')
+  await until(async()=>/interrupted/.test(await message()),'After a while the visitor is told')
+  assert(await page.evaluate('refused')>=4)
+  await page.evaluate('graphicsBack=true')
+  await until(async()=>await ready()&&await loader()==='true'&&await message()==='','The scene returns by itself with the graphics')
+  await until(async()=>await app('stage')==='contact','It returns to where the visitor was')
+  console.log('PASS graphics that come back late')
+
+  await page.evaluate('lose();graphicsBack=true')
+  await until(async()=>/interrupted/.test(await message()),'A second loss within a minute is left to the visitor',5)
+  await page.evaluate("document.querySelector('.fallback button').click()")
+  await until(ready,'The button brings the scene back')
+  assert.equal(await message(),'')
+  assert.deepEqual(page.errors,[],'No runtime or shader errors')
+  console.log('PASS graphics lost twice in a row')
 }finally{await page.close()}

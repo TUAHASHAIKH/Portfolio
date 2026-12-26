@@ -44,6 +44,20 @@ function startUnpacker() {
   }
 }
 
+function close(renderer: THREE.WebGLRenderer, pool: Pool) {
+  pool.draco.dispose(); pool.ktx.dispose(); pool.unpacker?.dispose()
+  if (pools.get(renderer) === pool) pools.delete(renderer)
+}
+
+// For a renderer that is gone: nobody comes back for its decoders.
+export function closeDecoders(renderer: THREE.WebGLRenderer) {
+  const pool = pools.get(renderer)
+  if (!pool) return
+  pools.delete(renderer)
+  clearTimeout(pool.idle)
+  if (!pool.users) close(renderer, pool)
+}
+
 export function acquireDecoders(renderer: THREE.WebGLRenderer) {
   let pool = pools.get(renderer)
   if (!pool) {
@@ -86,13 +100,9 @@ export function acquireDecoders(renderer: THREE.WebGLRenderer) {
     // without memory stays silent. Whoever tries again gets new ones.
     if (failed && pools.get(renderer) === current) pools.delete(renderer)
     if (current.users) return
-    const close = () => {
-      current.draco.dispose(); current.ktx.dispose(); current.unpacker?.dispose()
-      if (pools.get(renderer) === current) pools.delete(renderer)
-    }
     // Reuse the decoder code and workers across the staged sections, then
     // release idle workers. Never dispose a decoder while another load uses it.
-    if (pools.get(renderer) === current) current.idle = setTimeout(close, 30000)
-    else close()
+    if (pools.get(renderer) === current) current.idle = setTimeout(close, 30000, renderer, current)
+    else close(renderer, current)
   } }
 }
