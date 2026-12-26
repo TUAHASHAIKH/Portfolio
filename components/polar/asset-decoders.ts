@@ -101,9 +101,10 @@ export function acquireDecoders(renderer: THREE.WebGLRenderer) {
     // without memory stays silent. Whoever tries again gets new ones.
     if (failed && pools.get(renderer) === current) pools.delete(renderer)
     if (current.users) return
-    // Reuse the decoder code and workers across the staged sections, then
-    // release idle workers. Never dispose a decoder while another load uses it.
-    if (pools.get(renderer) === current) current.idle = setTimeout(close, 30000, renderer, current)
+    // Reuse the decoder code and workers across the staged sections, which follow
+    // each other closely, then release them: idle ones hold a hundred megabytes.
+    // Never dispose a decoder while another load uses it.
+    if (pools.get(renderer) === current) current.idle = setTimeout(close, 3000, renderer, current)
     else close(renderer, current)
   } }
 }
