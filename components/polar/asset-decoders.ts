@@ -2,6 +2,7 @@ import type * as THREE from 'three'
 import { LinearSRGBColorSpace } from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
+import { download, occupying } from './downloads'
 import { patience } from './keep-trying'
 import { uploadOnce } from './upload-once'
 
@@ -12,12 +13,6 @@ type Pool = {
   answered: ReturnType<typeof patience>; users: number; idle?: ReturnType<typeof setTimeout>
 }
 const pools = new WeakMap<THREE.WebGLRenderer, Pool>()
-
-async function download(url: string) {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Could not load ${url}`)
-  return response.arrayBuffer()
-}
 
 // See texture-worker.ts.
 function startUnpacker() {
@@ -80,18 +75,19 @@ export function acquireDecoders(renderer: THREE.WebGLRenderer) {
     vertexColorSpace: LinearSRGBColorSpace,
   }))
   const decode = (file: ArrayBuffer) => current.answered(new Promise<THREE.Texture>((resolve, reject) => current.ktx.parse(file, resolve, reject)).then(uploadOnce))
-  // Packed ones are stored as plain pixels under Zstandard packing.
-  const loadTexture = async (name: string, packed = false) => {
-    const url = `/scene/textures/${name}.ktx2`
-    let file = await download(url)
-    if (packed && current.unpacks) try {
-      file = await current.answered((current.unpacker ??= startUnpacker()).unpack(file))
-    } catch {
+  const unpacked = async (url: string) => {
+    const file = await download(url)
+    try { return await current.answered((current.unpacker ??= startUnpacker()).unpack(file)) } catch {
       // Without a module worker, three unpacks it on the main thread as it always did.
       current.unpacks = false
-      file = await download(url)
+      return download(url)
     }
-    return decode(file)
+  }
+  // Packed ones are stored as plain pixels under Zstandard packing. Their worker's own
+  // script is asked for last of all, so the line is not free before its first answer.
+  const loadTexture = async (name: string, packed = false) => {
+    const url = `/scene/textures/${name}.ktx2`
+    return decode(await (packed && current.unpacks ? occupying(unpacked(url)) : download(url)))
   }
   return { loadGeometry, loadTexture, answered: current.answered, release: (failed = false) => {
     if (released) return

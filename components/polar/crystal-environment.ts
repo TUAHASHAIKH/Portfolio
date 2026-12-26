@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js'
+import { download } from './downloads'
 import { uploadOnce } from './upload-once'
 
 export function decodeCrystalEnvironment(buffer: ArrayBuffer) {
@@ -18,9 +19,8 @@ export function decodeCrystalEnvironment(buffer: ArrayBuffer) {
 
 export async function loadCrystalEnvironment(renderer: THREE.WebGLRenderer) {
   try {
-    const response=await fetch('/scene/textures/crystal_environment.bin.gz')
-    if(!response.ok||!response.body)throw new Error('Environment unavailable')
-    const buffer=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    const packed=new Blob([await download('/scene/textures/crystal_environment.bin.gz')])
+    const buffer=await new Response(packed.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     const texture=uploadOnce(decodeCrystalEnvironment(buffer))
     return {texture,dispose:()=>texture.dispose()}
   }catch {

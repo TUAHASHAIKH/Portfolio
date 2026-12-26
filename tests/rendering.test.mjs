@@ -400,3 +400,40 @@ test('a device below ten frames per second is helped too, but two stalls in a ro
   for (const delta of [1.4, .9, 1 / 60, 1 / 60, .3, .2]) adaptResolution(loading, delta, .6, true)
   assert.equal(loading.scale, 1)
 })
+
+test('the files fetched ahead are exactly those that the next section asks for', async () => {
+  const { CRYSTAL_FILES, RING_FILES } = await import(await load('downloads'))
+  for (const [names, files] of [[['crystal-assets', 'crystal-environment'], CRYSTAL_FILES], [['ring-assets'], RING_FILES]]) {
+    const source = (await Promise.all(names.map(name => readFile(new URL(`../components/polar/${name}.ts`, import.meta.url), 'utf8')))).join('\n')
+    const asked = [...source.matchAll(/\b(geometry|texture)\('([\w-]+)'/g)].map(([, kind, name]) => kind === 'geometry' ? `/scene/geometry/${name}.drc` : `/scene/textures/${name}.ktx2`)
+    asked.push(...[...source.matchAll(/download\('([^']+)'/g)].map(match => match[1]))
+    assert.deepEqual([...files].sort(), asked.sort())
+    for (const file of files) assert((await readFile(new URL(`../public${file}`, import.meta.url))).length, file)
+  }
+})
+test('the next files wait for a free line, serve once, and are asked for again when they failed', async () => {
+  const { download, fetchAhead } = await import(await load('downloads'))
+  const original = globalThis.fetch, asked = [], answers = {}
+  globalThis.fetch = url => new Promise((resolve, reject) => {
+    asked.push(url)
+    answers[url] = works => works ? resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }) : reject(new Error('Offline'))
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  try {
+    const own = [download('ice'), download('snow')]
+    fetchAhead(['crystal', 'frost'])
+    answers.ice(true); await own[0]
+    assert.deepEqual(asked, ['ice', 'snow'], 'Nothing competes with the section itself')
+    answers.snow(false); await assert.rejects(own[1])
+    assert.deepEqual(asked.splice(0), ['ice', 'snow', 'crystal', 'frost'])
+    answers.crystal(true); answers.frost(false); await settle()
+    const crystal = await download('crystal'), frost = download('frost')
+    await settle()
+    assert.deepEqual(asked.splice(0), ['frost'], 'Only the one that failed is asked for again')
+    answers.frost(true); await frost
+    const again = download('crystal')
+    await settle(); answers.crystal(true)
+    assert.notEqual(await again, crystal, 'A file that a worker has taken over is not handed out twice')
+    assert.deepEqual(asked, ['crystal'])
+  } finally { globalThis.fetch = original }
+})

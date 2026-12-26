@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { acquireDecoders } from './asset-decoders'
+import { CRYSTAL_FILES, fetchAhead } from './downloads'
 
 export type IcePiece = { geometry: THREE.BufferGeometry; center: THREE.Vector3; seed: THREE.Vector3 }
 export type PolarAssets = Awaited<ReturnType<typeof loadPolarAssets>>
@@ -58,7 +59,7 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
   }
   const dispose = () => { geometries.forEach(item => item.dispose()); textures.forEach(item => item.dispose()); release() }
   try {
-    const [ice, ground, mountain, patch, closed, opened, groundMap, glow, terrainMap, mountainMap, grade, wind, introCage, introOutline, introParticles, numbers, introTriangles, introMosaic] = await Promise.all([
+    const loading = Promise.all([
       geometry('igloo', ['position', 'normal', 'uv', 'centr', 'rand', 'emission', 'batchId']), geometry('ground'), geometry('mountain'), geometry('patch'),
       texture('igloo_color'), texture('igloo_exploded_color'), texture('ground_color'), texture('ground_glow'),
       texture('terrain_color'), texture('mountain_color'), texture('grade', true, true), texture('wind_noise'),
@@ -68,6 +69,8 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
       // The reference uses the same triangle atlas for crystals and terrain.
       texture('crystal_triangles'), texture('intro_mosaic'),
     ])
+    fetchAhead(CRYSTAL_FILES)
+    const [ice, ground, mountain, patch, closed, opened, groundMap, glow, terrainMap, mountainMap, grade, wind, introCage, introOutline, introParticles, numbers, introTriangles, introMosaic] = await loading
     const pieces = separateIce(ice)
     pieces.forEach(piece => geometries.push(piece.geometry))
     wind.wrapS = wind.wrapT = THREE.RepeatWrapping

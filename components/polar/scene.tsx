@@ -40,10 +40,12 @@ const pointerEvents: typeof events = store => {
 }
 
 type Motion = { fast: number; slow: number }
-// The rings' code is asked for twice, but must only be looked for once.
+// Their code is asked for twice, but must only be looked for once.
+let crystalModule: Promise<typeof import('./crystal') | undefined> | undefined
 let ringModule: Promise<typeof import('./rings') | undefined> | undefined
+const crystalCode = () => crystalModule ??= keepTrying(() => import('./crystal'), sectionFailed('crystal'))
 const ringCode = () => ringModule ??= keepTrying(() => import('./rings'), sectionFailed('rings'))
-const Crystal = lazy(() => keepTrying(() => import('./crystal'), sectionFailed('crystal')).then(module => ({ default: module!.Crystal })))
+const Crystal = lazy(() => crystalCode().then(module => ({ default: module!.Crystal })))
 const Rings = lazy(() => ringCode().then(module => ({ default: module!.Rings })))
 const radians = (degrees: number) => degrees * Math.PI / 180
 // Convert the reference's 60 Hz interpolation coefficients into per-second rates.
@@ -454,8 +456,9 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   </>
 }
 
-// The later sections download one after the other as soon as the landscape has, since
-// scrolling cannot enter them before they are in. Workers unpack them out of the way.
+// The later sections download one after the other as soon as the landscape has (see
+// downloads.ts), since scrolling cannot enter them before they are in. Workers unpack
+// them out of the way.
 // What the page and the graphics chip have to do for a section waits until the one
 // before it is ready, so that the landscape appears as early and moves as smoothly.
 function JourneySections(props: { noise: THREE.Texture; journey: React.RefObject<Journey>; reduced: boolean }) {
@@ -472,8 +475,6 @@ function JourneySections(props: { noise: THREE.Texture; journey: React.RefObject
     window.addEventListener('portfolio:crystal-ready',crystals,{once:true})
     window.addEventListener('portfolio:section-missing',missing)
     if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') landscape()
-    // Starting their code takes a phone a while as well.
-    void ringCode()
     return () => { window.removeEventListener('portfolio:scene-ready',landscape); window.removeEventListener('portfolio:crystal-ready',crystals); window.removeEventListener('portfolio:section-missing',missing) }
   }, [invalidate])
   return <>
@@ -495,8 +496,11 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
       if (cancelled) result?.dispose()
       else if (result) { loaded = result; setFailed(false); setAssets(result) }
     })
-    // There is nothing else to do until those files are in.
+    // There is nothing else to do until those files are in. The files of the later
+    // sections follow at once and would hold up their code if it was asked for then.
     socialMasks()
+    void crystalCode()
+    void ringCode()
     return () => { cancelled = true; loaded?.dispose() }
   // Initialize the GPU assets once per renderer, independently of overlay state.
   // eslint-disable-next-line react-hooks/exhaustive-deps

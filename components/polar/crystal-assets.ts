@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { acquireDecoders } from './asset-decoders'
 import { blockRaycast } from './block-raycast'
 import { loadCrystalEnvironment } from './crystal-environment'
+import { download, fetchAhead, RING_FILES } from './downloads'
 
 export type CrystalAssets = Awaited<ReturnType<typeof loadCrystalAssets>>
 
@@ -49,18 +50,25 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     resources.push(result)
     return result
   }
+  async function advection() {
+    const url = URL.createObjectURL(new Blob([await download('/scene/textures/crystal_advect.png')], { type: 'image/png' }))
+    try {
+      const result = await new THREE.TextureLoader().loadAsync(url)
+      result.colorSpace=THREE.NoColorSpace; result.wrapS=result.wrapT=THREE.RepeatWrapping; resources.push(result); return result
+    } finally { URL.revokeObjectURL(url) }
+  }
   try {
-    const [geometryMap, core, normal, roughness, coreMap, environment, grade, mist, triangles, advect, projectsGeometry, projectsNormal, projectsRoughness, aboutGeometry, aboutNormal, aboutRoughness] = await Promise.all([
+    const loading = Promise.all([
       geometry('crystal'), geometry('crystal-core'), texture('crystal_normal'),
       texture('crystal_roughness'), texture('crystal_core', true),
       loadCrystalEnvironment(renderer).then(result => { resources.push(result); return result }),
       texture('crystal_grade', false, true), texture('crystal_mist', false, true), texture('crystal_triangles', true),
-      new THREE.TextureLoader().loadAsync('/scene/textures/crystal_advect.png').then(result => {
-        result.colorSpace=THREE.NoColorSpace; result.wrapS=result.wrapT=THREE.RepeatWrapping; resources.push(result); return result
-      }),
+      advection(),
       geometry('projects-crystal'), texture('projects_crystal_normal'), texture('projects_crystal_roughness'),
       geometry('about-crystal'), texture('about_crystal_normal'), texture('about_crystal_roughness'),
     ])
+    fetchAhead(RING_FILES)
+    const [geometryMap, core, normal, roughness, coreMap, environment, grade, mist, triangles, advect, projectsGeometry, projectsNormal, projectsRoughness, aboutGeometry, aboutNormal, aboutRoughness] = await loading
     release()
     return { geometry: geometryMap, core, normal, roughness, coreMap, environment: environment.texture, grade, mist, triangles, advect,
       projects: { geometry: projectsGeometry, normal: projectsNormal, roughness: projectsRoughness },
