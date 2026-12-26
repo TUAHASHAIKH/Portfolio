@@ -8,6 +8,7 @@ export const CRYSTAL_FILES = [
   ...files('textures', 'projects_crystal_normal projects_crystal_roughness about_crystal_normal about_crystal_roughness', '.ktx2'),
 ]
 export const RING_FILES = [
+  '/workers/ring-core.js',
   ...files('textures', 'ring_core_volume', '.ktx2'),
   ...files('geometry', 'ring-shattered-outer ring-shattered-inner ring-plasma ring-floor', '.drc'),
   ...files('textures', 'ring_outer_color ring_outer_glow ring_inner_color ring_inner_glow ring_floor_color ring_clouds crystal_triangles ring_blue_noise ring_scroll_noise', '.ktx2'),

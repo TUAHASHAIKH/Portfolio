@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { acquireDecoders } from './asset-decoders'
+import { download } from './downloads'
 import { shapeImage } from './particle-simulation'
 import { socialMasks } from './social-links'
 import { uploadOnce, uploadShapeOnce } from './upload-once'
@@ -36,15 +37,24 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
   const { loadGeometry, loadTexture, answered, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
   // The particle shapes take the longest. Three of them are icons that need no
-  // download, so their worker makes those while the sculpture is on its way.
-  const worker = new Worker('/workers/ring-core.js'), masks = socialMasks()
-  const made = new Promise<ReturnType<typeof makeGrains>>((resolve, reject) => {
-    worker.onmessage = event => resolve(makeGrains(event.data))
-    worker.onerror = event => reject(new Error(event.message))
+  // download, so their worker makes those while the sculpture is on its way. Browsers
+  // ask for a worker's script last of all, hence it comes along with the other files.
+  let worker: Worker | undefined, gone = false
+  const working = download('/workers/ring-core.js').then(script => {
+    if (gone) throw new Error('No longer needed')
+    const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }))
+    const current = worker = new Worker(url), masks = socialMasks()
+    const made = new Promise<ReturnType<typeof makeGrains>>((resolve, reject) => {
+      current.onmessage = event => resolve(makeGrains(event.data))
+      current.onerror = event => reject(new Error(event.message))
+    })
+    // Failures are reported below, where it is waited for.
+    made.catch(() => {}).then(() => URL.revokeObjectURL(url))
+    current.postMessage({ masks }, masks.map(mask => mask.buffer))
+    return { worker: current, made }
   })
-  made.catch(() => {}) // Reported below, where it is waited for.
-  worker.postMessage({ masks }, masks.map(mask => mask.buffer))
-  const dispose = () => { worker.terminate(); resources.forEach(item => item.dispose()); release() }
+  working.catch(() => {})
+  const dispose = () => { gone = true; worker?.terminate(); resources.forEach(item => item.dispose()); release() }
   async function geometry(name: string, attributes: string[]) {
     const result = await loadGeometry(name, attributes)
     result.computeBoundingSphere(); resources.push(result)
@@ -58,7 +68,7 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
     return result
   }
   async function particles(volume: THREE.Texture) {
-    const image = volume.image as { data: Uint8Array; width: number }, data = image.data.slice()
+    const image = volume.image as { data: Uint8Array; width: number }, data = image.data.slice(), { worker, made } = await working
     worker.postMessage({ data, size: image.width }, [data.buffer])
     const { core, icons, shapes } = await answered(made)
     worker.terminate()
