@@ -4,8 +4,12 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { portfolioAudio } from './audio-engine'
 import { isSoundName } from './audio-manifest'
 
+export const useSoundState = () => useSyncExternalStore(portfolioAudio.subscribe, portfolioAudio.snapshot, portfolioAudio.serverSnapshot)
+
+// For one component only, and a small one: it renders again whenever the sound changes,
+// first of all when a visitor touches the page to scroll it.
 export function useSoundscape() {
-  const state = useSyncExternalStore(portfolioAudio.subscribe, portfolioAudio.snapshot, portfolioAudio.serverSnapshot)
+  const state = useSoundState()
   useEffect(() => {
     let started = false
     const start = () => {

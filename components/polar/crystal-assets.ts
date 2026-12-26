@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import type { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { acquireDecoders } from './asset-decoders'
+import { blockRaycast } from './block-raycast'
 import { loadCrystalEnvironment } from './crystal-environment'
+import { download, fetchAhead, RING_FILES } from './downloads'
 
 export type CrystalAssets = Awaited<ReturnType<typeof loadCrystalAssets>>
 
@@ -25,29 +26,21 @@ function fillCrystalPit(geometry: THREE.BufferGeometry) {
 
 // This section loads independently, so an unavailable crystal never prevents the hero loading.
 export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, release } = acquireDecoders(renderer)
+  const { loadGeometry, loadTexture, release } = acquireDecoders(renderer)
   const resources: { dispose: () => void }[] = []
   const dispose = () => { resources.forEach(item => item.dispose()); release() }
   async function geometry(name: string) {
-    const response = await fetch(`/scene/geometry/${name}.drc`)
-    if (!response.ok) throw new Error(`Could not load ${name}`)
     const isCrystal = name === 'crystal' || name.endsWith('-crystal')
-    const attributes = isCrystal ? ['position','normal','uv','uv1'] : ['position','normal','uv']
-    const decoder = draco as DRACOLoader & { decodeGeometry: (buffer: ArrayBuffer, config: object) => Promise<THREE.BufferGeometry> }
-    const result = await decoder.decodeGeometry(await response.arrayBuffer(), {
-      attributeIDs: Object.fromEntries(attributes.map((key,index)=>[key,index])),
-      attributeTypes: Object.fromEntries(attributes.map(key=>[key,'Float32Array'])),
-      useUniqueIDs: true, vertexColorSpace: THREE.LinearSRGBColorSpace,
-    })
+    const result = await loadGeometry(name, isCrystal ? ['position','normal','uv','uv1'] : ['position','normal','uv'])
     resources.push(result)
     if(name==='crystal')fillCrystalPit(result)
     result.computeBoundingBox()
     result.computeBoundingSphere()
     if (isCrystal) result.setAttribute('frostUv',result.getAttribute('uv1'))
-    return result
+    return Object.assign(result, { raycast: blockRaycast(result) })
   }
-  async function texture(name: string, color = false) {
-    const result = (await ktx.loadAsync(`/scene/textures/${name}.ktx2`)).clone()
+  async function texture(name: string, color = false, packed = false) {
+    const result = await loadTexture(name, packed)
     result.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace
     result.magFilter = THREE.LinearFilter
     result.minFilter = result.mipmaps.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
@@ -57,21 +50,28 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     resources.push(result)
     return result
   }
+  async function advection() {
+    const url = URL.createObjectURL(new Blob([await download('/scene/textures/crystal_advect.png')], { type: 'image/png' }))
+    try {
+      const result = await new THREE.TextureLoader().loadAsync(url)
+      result.colorSpace=THREE.NoColorSpace; result.wrapS=result.wrapT=THREE.RepeatWrapping; resources.push(result); return result
+    } finally { URL.revokeObjectURL(url) }
+  }
   try {
-    const [geometryMap, core, normal, roughness, coreMap, environment, grade, mist, triangles, advect, projectsGeometry, projectsNormal, projectsRoughness, aboutGeometry, aboutNormal, aboutRoughness] = await Promise.all([
+    const loading = Promise.all([
       geometry('crystal'), geometry('crystal-core'), texture('crystal_normal'),
       texture('crystal_roughness'), texture('crystal_core', true),
       loadCrystalEnvironment(renderer).then(result => { resources.push(result); return result }),
-      texture('crystal_grade'), texture('crystal_mist'), texture('crystal_triangles', true),
-      new THREE.TextureLoader().loadAsync('/scene/textures/crystal_advect.png').then(result => {
-        result.colorSpace=THREE.NoColorSpace; result.wrapS=result.wrapT=THREE.RepeatWrapping; resources.push(result); return result
-      }),
+      texture('crystal_grade', false, true), texture('crystal_mist', false, true), texture('crystal_triangles', true),
+      advection(),
       geometry('projects-crystal'), texture('projects_crystal_normal'), texture('projects_crystal_roughness'),
       geometry('about-crystal'), texture('about_crystal_normal'), texture('about_crystal_roughness'),
     ])
+    fetchAhead(RING_FILES)
+    const [geometryMap, core, normal, roughness, coreMap, environment, grade, mist, triangles, advect, projectsGeometry, projectsNormal, projectsRoughness, aboutGeometry, aboutNormal, aboutRoughness] = await loading
     release()
     return { geometry: geometryMap, core, normal, roughness, coreMap, environment: environment.texture, grade, mist, triangles, advect,
       projects: { geometry: projectsGeometry, normal: projectsNormal, roughness: projectsRoughness },
       about: { geometry: aboutGeometry, normal: aboutNormal, roughness: aboutRoughness }, dispose }
-  } catch (error) { dispose(); throw error }
+  } catch (error) { release(true); dispose(); throw error }
 }

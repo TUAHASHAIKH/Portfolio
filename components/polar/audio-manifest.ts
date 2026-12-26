@@ -1,7 +1,7 @@
 export const AUDIO_TRACKS = {
-  music: { file: 'music-highq', volume: .2, loop: true },
-  room: { file: 'room', volume: .45, loop: true },
   wind: { file: 'wind', volume: 0, loop: true },
+  room: { file: 'room', volume: .45, loop: true },
+  music: { file: 'music-highq', volume: .2, loop: true },
   brand: { file: 'ui-brand', volume: 0, loop: true },
   shard: { file: 'shard', volume: 0, loop: true },
   portals: { file: 'circles', volume: 0, loop: true },

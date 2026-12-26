@@ -1,11 +1,14 @@
 // Shared sky and refraction backdrop. Slowly advected noise folds the aurora
 // into ribbons; fine rays follow those folds instead of forming vertical bars.
+export const LATTICE = { width: 1024, height: 128 }
+export const starHash = 'float starHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}'
 export const celestial = `
-uniform float skyTime;uniform float starTravel;uniform float skyMotion;uniform float skySeed;
-float starHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+uniform float skyTime;uniform float starTravel;uniform float skyMotion;uniform float skySeed;uniform sampler2D skyLattice;
+${starHash}
+// skyLattice holds starHash for every grid cell; see sky-lattice.ts.
 float skyNoise(vec2 p){
   vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-  return mix(mix(starHash(i),starHash(i+vec2(1.,0.)),f.x),mix(starHash(i+vec2(0.,1.)),starHash(i+1.),f.x),f.y);
+  return texture2D(skyLattice,(i+f+.5)/vec2(${LATTICE.width}.,${LATTICE.height}.)).r;
 }
 float skyCloud(vec2 p){return skyNoise(p)*.57+skyNoise(p*2.03+7.1)*.28+skyNoise(p*4.07+13.7)*.15;}
 vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
@@ -33,6 +36,9 @@ vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
   // to the folds as they advect, rather than scrolling a striped texture.
   for(int i=0;i<2;i++){
     float k=float(i),flow=t*.23;
+    // The folds hang no lower than .7 and .83, and the halo below them fades by
+    // e^-24 per screen height: .3 further down it is under a tenth of one level.
+    if(uv.y<.4+k*.13)continue;
     float x=(uv.x-.5)*min(aspect,1.8)+.5;
     float drift=flow*.32+k*1.9;
     float warp=skyCloud(vec2(x*2.8-drift*.18,k*3.+flow*.12));
@@ -44,9 +50,9 @@ vec3 nightSky(vec2 uv,float aspect,float sceneTime,float aurora){
     float swept=folded+sin(h*8.+flow*.28)*h*.35;
     float vitality=.55+.45*skyNoise(vec2(swept*4.-flow*.3,k+flow*.07));
     float envelope=(.25+.75*pow(max(0.,sin(uv.x*3.14159)),.6))*(.6+.4*sin(swept*2.+k+1.));
-    // Below a curtain, its body and upper veil are zero and the Gaussian
-    // fringes underflow. Keep the same diffuse halo without shading its rays.
-    if(h<-.3){
+    // Below a curtain its body and upper veil are zero, and the Gaussian fringes
+    // have fallen to a millionth. Keep the diffuse halo without shading its rays.
+    if(h<-.09){
       col+=vec3(.025,.12,.12)*exp(-abs(h)*24.)*vitality*envelope*aurora*(.95-k*.22);
       continue;
     }

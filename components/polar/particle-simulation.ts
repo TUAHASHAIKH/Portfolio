@@ -3,11 +3,35 @@ import { ParticleFlow } from './particle-flow'
 import { particleNoise } from './particle-noise'
 import { compileForTarget } from './shader-preparation'
 
+// Some phones can only draw into half floats. Those still place a grain to within a
+// fraction of its size, where full ones would leave every grain at the same point.
+export const drawsFloats=(renderer:THREE.WebGLRenderer)=>renderer.extensions.has('EXT_color_buffer_float')
+
+// Each shape holds the resting place of every grain, one texel each (see ring-core.js).
+export function shapeImage(data:Float32Array<ArrayBuffer>){
+  const texture=new THREE.DataTexture(data,256,data.length/256/4,THREE.RGBAFormat,THREE.FloatType)
+  texture.needsUpdate=true
+  return texture
+}
+
+// Direct3D builds a shader with two outputs a second time when it first draws, and
+// nothing on screen can move until that is done. A handful of grains gets it over with
+// behind the loading screen. While they exist, three hands their shader on to the rest.
+export function rehearseParticles(renderer: THREE.WebGLRenderer) {
+  const volume=new THREE.Data3DTexture(new Uint8Array(4),1,1,1)
+  volume.needsUpdate=true
+  const shape=shapeImage(new Float32Array(256*4))
+  const simulation=new ParticleSimulation([shape,shape,shape,shape],[volume],drawsFloats(renderer))
+  let ended=false
+  const rehearsed=simulation.compile(renderer).then(()=>{if(!ended)for(const step of simulation.rehearsal(renderer))step()})
+    .catch(error=>console.error('Particle rehearsal:',error))
+  return()=>{ended=true;void rehearsed.then(()=>{simulation.dispose();shape.dispose();volume.dispose()})}
+}
+
 // Each grain has its own persistent position and velocity. Pointer strokes
 // impart momentum; surface attraction and drag reform the selected shape.
 export class ParticleSimulation {
   private targets: THREE.WebGLRenderTarget[]
-  private sources: THREE.DataTexture[]
   private scene=new THREE.Scene()
   private camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1)
   private quad=new THREE.PlaneGeometry(2,2)
@@ -17,23 +41,14 @@ export class ParticleSimulation {
   private flow=new ParticleFlow()
   private aspect=1
   private transitionTime=0
-  constructor(geometry:THREE.BufferGeometry,private volumes:THREE.Texture[]){
+  constructor(readonly sources:THREE.DataTexture[],private volumes:THREE.Texture[],fullFloats=true){
     // WebGL2 float targets do not require power-of-two dimensions. Pack every
     // grain without simulating 112,144 empty pixels on each contact frame.
-    const count=geometry.getAttribute('position').count,width=256,height=Math.max(1,Math.ceil(count/width))
-    this.targets=[0,1].map(()=>new THREE.WebGLRenderTarget(width,height,{count:2,type:THREE.FloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter}))
-    this.sources=['position','socialPosition1','socialPosition2','socialPosition3'].map(name=>{
-      const attribute=geometry.getAttribute(name),data=new Float32Array(width*height*4)
-      for(let i=0;i<count;i++){data[i*4]=attribute.getX(i);data[i*4+1]=attribute.getY(i);data[i*4+2]=attribute.getZ(i);data[i*4+3]=1}
-      const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType)
-      texture.needsUpdate=true;return texture
-    })
-    const uv=new Float32Array(count*2)
-    for(let i=0;i<count;i++){uv[i*2]=(i%width+.5)/width;uv[i*2+1]=(Math.floor(i/width)+.5)/height}
-    geometry.setAttribute('particleUv',new THREE.BufferAttribute(uv,2))
+    const {width,height}=sources[0].image
+    this.targets=[0,1].map(()=>new THREE.WebGLRenderTarget(width,height,{count:2,type:fullFloats?THREE.FloatType:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter}))
     this.material=new THREE.ShaderMaterial({
       glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false,
-      uniforms:{previousPosition:{value:this.position},previousVelocity:{value:this.velocity},shape0:{value:this.sources[0]},shape1:{value:this.sources[1]},shape2:{value:this.sources[2]},shape3:{value:this.sources[3]},weights:{value:new THREE.Vector4(1,0,0,0)},viewBasis:{value:new THREE.Matrix3()},projection:{value:new THREE.Matrix4()},volume:{value:volumes[0]},distanceScale:{value:2},flow:{value:null},screenLift:{value:0},volumeRotation:{value:0},delta:{value:0},time:{value:0},resetState:{value:1},additionalNoise:{value:0},interaction:{value:1}},
+      uniforms:{previousPosition:{value:this.position},previousVelocity:{value:this.velocity},shape0:{value:sources[0]},shape1:{value:sources[1]},shape2:{value:sources[2]},shape3:{value:sources[3]},weights:{value:new THREE.Vector4(1,0,0,0)},viewBasis:{value:new THREE.Matrix3()},projection:{value:new THREE.Matrix4()},volume:{value:volumes[0]},distanceScale:{value:2},flow:{value:null},screenLift:{value:0},volumeRotation:{value:0},delta:{value:0},time:{value:0},resetState:{value:1},additionalNoise:{value:0},interaction:{value:1}},
       vertexShader:'out vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
       fragmentShader:`precision highp float;precision highp sampler3D;
         uniform sampler2D previousPosition;uniform sampler2D previousVelocity;
@@ -80,14 +95,12 @@ export class ParticleSimulation {
   get distanceScale(){return this.material.uniforms.distanceScale.value as number}
   get position(){return this.targets[this.current].textures[0]}
   get velocity(){return this.targets[this.current].textures[1]}
-  async prepare(renderer:THREE.WebGLRenderer){
-    await Promise.all([compileForTarget(renderer,this.scene,this.camera,this.targets[0]),this.flow.prepare(renderer)])
-    // Upload both MRT buffers and every shape while the previous scene is
-    // still on screen, not on the first scrolling frame inside the passage.
-    for(const texture of [...this.volumes,...this.sources])renderer.initTexture(texture)
+  // Built, then run once into each of its two buffers while the previous scene is
+  // still on screen, not on the first scrolling frame inside the passage.
+  compile(renderer:THREE.WebGLRenderer){return Promise.all([compileForTarget(renderer,this.scene,this.camera,this.targets[0]),this.flow.prepare(renderer)])}
+  rehearsal(renderer:THREE.WebGLRenderer){
     const weights=new THREE.Vector4(1,0,0,0),pointer=new THREE.Vector2(10,10)
-    for(let index=0;index<2;index++)this.update(renderer,0,weights,pointer,pointer,false,0)
-    this.clear()
+    return [0,1].map(()=>()=>this.update(renderer,0,weights,pointer,pointer,false,0))
   }
   clear(){this.initialized=false;this.transitionTime=0;this.flow.clear()}
   transition(){this.transitionTime=.5;this.material.uniforms.volumeRotation.value=Math.PI*1.5}
@@ -114,5 +127,5 @@ export class ParticleSimulation {
     try{renderer.setRenderTarget(this.targets[next]);renderer.render(this.scene,this.camera);this.current=next;this.initialized=true}
     finally{renderer.setRenderTarget(previous)}
   }
-  dispose(){this.flow.dispose();this.targets.forEach(target=>target.dispose());this.sources.forEach(source=>source.dispose());this.quad.dispose();this.material.dispose()}
+  dispose(){this.flow.dispose();this.targets.forEach(target=>target.dispose());this.quad.dispose();this.material.dispose()}
 }

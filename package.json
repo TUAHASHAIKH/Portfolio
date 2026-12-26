@@ -18,6 +18,7 @@
     "test:performance-browser": "node tests/performance.browser.mjs",
     "test:loader-browser": "node tests/loader.browser.mjs",
     "test:startup-browser": "node tests/startup.browser.mjs",
+    "test:recovery-browser": "node tests/recovery.browser.mjs",
     "test:audio-browser": "node tests/audio.browser.mjs",
     "benchmark:browser": "node tests/benchmark.browser.mjs",
     "test:sky-browser": "node tests/sky.browser.mjs",
@@ -25,6 +26,12 @@
     "test:effects-browser": "node tests/effects.browser.mjs",
     "start": "next start"
   },
+  "browserslist": [
+    "chrome 93",
+    "edge 93",
+    "firefox 98",
+    "safari 15.4"
+  ],
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",

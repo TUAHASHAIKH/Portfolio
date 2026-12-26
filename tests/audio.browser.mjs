@@ -35,8 +35,12 @@ for (const policy of ['document-user-activation-required','no-user-gesture-requi
     assert.equal(await page.evaluate('audioAudit.contexts.length'),1,'Unlock reuses the prepared audio context')
     assert.equal(await page.evaluate('audioAudit.contexts[0].state'),'running')
     const signal=await page.evaluate(`new Promise(resolve=>{
-      const context=audioAudit.contexts[0],analyser=context.createAnalyser();analyser.fftSize=256;audioAudit.master.connect(analyser);
-      setTimeout(()=>{const samples=new Float32Array(256);analyser.getFloatTimeDomainData(samples);audioAudit.master.disconnect(analyser);analyser.disconnect();resolve(Math.max(...samples.map(Math.abs)))},250);
+      const context=audioAudit.contexts[0],from=context.currentTime,analyser=context.createAnalyser();analyser.fftSize=256;audioAudit.master.connect(analyser);
+      // A context that says it is running may still wait for its device, so go by the audio clock.
+      let tries=0;const measure=()=>{
+        if(context.currentTime<from+.25&&++tries<100){setTimeout(measure,50);return}
+        const samples=new Float32Array(256);analyser.getFloatTimeDomainData(samples);audioAudit.master.disconnect(analyser);analyser.disconnect();resolve(Math.max(...samples.map(Math.abs)))
+      };measure();
     })`)
     assert(signal>.0001,'Default ambience produces an audible signal')
     await click('.sound-toggle')

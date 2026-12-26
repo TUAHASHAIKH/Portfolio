@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SOCIAL_LINKS, socialIndex } from './social-links'
 
-export function SocialControls(){
+export function SocialControls({ready}:{ready:boolean}){
   const [selected,setSelected]=useState(0)
   const current=useRef(0)
   const select=useCallback((index:number)=>{
@@ -21,7 +21,7 @@ export function SocialControls(){
     window.addEventListener('keydown',keyboard)
     return()=>window.removeEventListener('keydown',keyboard)
   },[select])
-  return <section className="social-chamber" aria-label="Connect with Tuaha">
+  return <section className="social-chamber" aria-label="Connect with Tuaha" inert={!ready}>
     <button className="social-arrow social-previous" data-glitch-trigger data-sound="logo" aria-label="Previous social profile" onClick={()=>select(current.current-1)}><svg data-glitch-content viewBox="0 0 80 24" aria-hidden="true"><path d="M78 18H3L16 4" /></svg></button>
     <button className="social-arrow social-next" data-glitch-trigger data-sound="logo" aria-label="Next social profile" onClick={()=>select(current.current+1)}><svg data-glitch-content viewBox="0 0 80 24" aria-hidden="true"><path d="M2 18H77L64 4" /></svg></button>
     <nav className="social-selector" aria-label="Particle social profiles">

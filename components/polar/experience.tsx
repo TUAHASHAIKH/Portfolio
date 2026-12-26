@@ -4,7 +4,7 @@
 // HTML. The support check below still mounts WebGL only in the browser, while
 // crystals and rings remain lazy-loaded inside the scene.
 import App3D from './scene'
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ThemeToggle } from './theme'
 import { Wordmark } from './wordmark'
 import { crystalCenter, isCrystalKind, JOURNEY_END, type Journey } from './journey'
@@ -12,9 +12,14 @@ import { CrystalReadout } from './crystal-readout'
 import { SocialControls } from './social-controls'
 import { scrollToJourney, journeyToScroll, reverseScrollTarget } from './scroll-path'
 import { boundedScrollTarget, ownsNavigationKey, wheelPixels } from './scroll-input'
-import { portfolioAudio } from './audio-engine'
-import { useSoundscape } from './use-soundscape'
+import { journeyDistance } from './journey-distance'
+import { SoundStatus, SoundToggle } from './sound-toggle'
 import { GlitchEffects } from './glitch-effects'
+import { hasGraphics } from './graphics'
+
+// Going through the whole scene takes a phone several frames, and nothing in it
+// depends on whether the loading screen is still up.
+const Scene = memo(App3D)
 
 function Fallback() {
   return <div className="fallback"><p>The expedition needs WebGL 2.<br />Try a browser with hardware acceleration enabled.</p></div>
@@ -30,22 +35,25 @@ class SceneBoundary extends Component<{ children: ReactNode; onFailure: () => vo
 export function PolarExperience() {
   const [ready, setReady] = useState(false)
   const [supported, setSupported] = useState<boolean | null>(null)
-  const audioState = useSoundscape()
-  const sound = audioState.playing
   const [reducedMotion, setReducedMotion] = useState(false)
   const journey = useRef<Journey>({ target: 0, value: 0 })
+  const onReady = useCallback(() => setReady(true), []), onLoading = useCallback(() => setReady(false), [])
 
   useEffect(() => {
     if (ready) window.dispatchEvent(new Event('portfolio:scene-ready'))
   }, [ready])
 
   useEffect(() => {
-    const track = document.querySelector<HTMLElement>('.journey-track')
     let distance = 0
     let centering: number | null = null
     let intentUntil = 0
     let wheelRemainder = 0
+    let viewport = window.innerHeight
     const pointer={x:0,y:0},scrollPointer={x:0,y:0}
+    // A live list, already up to date whenever it is read. A selector would
+    // search the whole page again for every wheel and touch event.
+    const details=document.getElementsByTagName('dialog')
+    const detailOpen=()=>{for(const detail of details)if(detail.open)return true;return false}
     const point=(event:PointerEvent)=>{pointer.x=event.clientX;pointer.y=event.clientY}
     // Scroll events only sample position; layout is measured when the track resizes.
     const update = () => {
@@ -62,7 +70,7 @@ export function PolarExperience() {
       scrollPointer.x=pointer.x;scrollPointer.y=pointer.y
     }
     const reverseLoop=(pixels:number)=>{
-      if(document.querySelector('dialog[open]'))return
+      if(detailOpen())return
       const target=reverseScrollTarget(journey.current.reverseTarget,pixels,window.scrollY,distance)
       if(target===undefined)return
       cancelCenter()
@@ -74,7 +82,7 @@ export function PolarExperience() {
       window.scrollTo({top:distance*journeyToScroll(target)/JOURNEY_END,behavior:'instant'})
     }
     const wheel=(event:WheelEvent)=>{
-      if(event.defaultPrevented||!event.cancelable||event.ctrlKey||event.metaKey||document.querySelector('dialog[open]'))return
+      if(event.defaultPrevented||!event.cancelable||event.ctrlKey||event.metaKey||detailOpen())return
       if(Math.abs(event.deltaX)>Math.abs(event.deltaY)||!event.deltaY)return
       // Native wheel animation and the scene spring used to ease the same
       // gesture twice. Sample wheel intent once; the scene owns its easing.
@@ -84,8 +92,8 @@ export function PolarExperience() {
       const toPixels=(value:number)=>distance*journeyToScroll(value)/JOURNEY_END
       const current=state.forwardTarget!==undefined?distance+toPixels(state.forwardTarget-JOURNEY_END)
         :state.reverseTarget!==undefined?toPixels(state.reverseTarget)-distance:toPixels(state.target)
-      const pixels=wheelPixels(event.deltaY,event.deltaMode,window.innerHeight)
-      const target=boundedScrollTarget(current,toPixels(state.value),pixels,window.innerHeight*.9)+wheelRemainder
+      const pixels=wheelPixels(event.deltaY,event.deltaMode,viewport)
+      const target=boundedScrollTarget(current,toPixels(state.value),pixels,viewport*.9)+wheelRemainder
       delete state.forwardTarget
       delete state.reverseTarget
       window.scrollTo({top:Math.max(0,Math.min(distance,target)),behavior:'instant'})
@@ -97,18 +105,18 @@ export function PolarExperience() {
       else if(target>distance)state.forwardTarget=JOURNEY_END+scrollToJourney(JOURNEY_END*(target/distance-1))
     }
     const forwardLoop=(pixels:number)=>{
-      const excess=Math.max(0,pixels-(distance-window.scrollY))
+      const excess=Math.max(0,pixels-Math.max(0,distance-window.scrollY))
       if(!excess)return
       journey.current.forwardTarget=Math.min(JOURNEY_END*2-.001,(journey.current.forwardTarget??JOURNEY_END)+excess/distance*JOURNEY_END)
     }
     let touchStart:number|null=null
     const touch=(event:TouchEvent)=>{
       touchStart=null
-      if(event.touches.length!==1||document.querySelector('dialog[open]'))return
+      if(event.touches.length!==1||detailOpen())return
       cancelCenter();touchStart=event.touches[0].clientY
     }
     const drag=(event:TouchEvent)=>{
-      if(touchStart===null||event.touches.length!==1||document.querySelector('dialog[open]')){touchStart=null;return}
+      if(touchStart===null||event.touches.length!==1||detailOpen()){touchStart=null;return}
       cancelCenter()
       const next=event.touches[0].clientY,delta=next-touchStart
       if(delta>0){delete journey.current.forwardTarget;reverseLoop(delta)}
@@ -124,7 +132,7 @@ export function PolarExperience() {
     }
     const navigationKey = (event: KeyboardEvent) => {
       // Page and arrow keys belong to the detail's scroll container while open.
-      if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||ownsNavigationKey(event.target)||document.querySelector('dialog[open]'))return
+      if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||ownsNavigationKey(event.target)||detailOpen())return
       if(event.key==='Home'||event.key==='End'){
         delete journey.current.forwardTarget
         delete journey.current.reverseTarget
@@ -148,18 +156,21 @@ export function PolarExperience() {
       update()
     }
     const measure = () => {
+      viewport = window.innerHeight
+      const nextDistance = journeyDistance()
+      // Moving the page or dropping a gesture here would interrupt a swipe.
+      if(nextDistance===distance)return
       cancelCenter()
-      const nextDistance = Math.max(1, (track?.offsetHeight || window.innerHeight * (1+2.2*JOURNEY_END)) - window.innerHeight)
-      if(distance&&nextDistance!==distance){
-        // A rotation or mobile toolbar resize changes pixels, not the user's
-        // place in the journey. Preserve the destination, including at a seam.
+      if(distance){
+        // A rotation changes pixels, not the user's place in the journey.
+        // Preserve the destination, including at a seam.
         window.scrollTo({top:nextDistance*journeyToScroll(journey.current.target)/JOURNEY_END,behavior:'instant'})
       }
       distance = nextDistance
       update()
     }
     const observer = new ResizeObserver(measure)
-    if (track) observer.observe(track)
+    for (const element of document.querySelectorAll('.journey-track,#webgl')) observer.observe(element)
     measure()
     window.addEventListener('scroll', update, { passive: true })
     window.addEventListener('resize', measure)
@@ -187,11 +198,9 @@ export function PolarExperience() {
   }, [])
 
   useEffect(() => {
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('webgl2')
-    setSupported(Boolean(context))
-    context?.getExtension('WEBGL_lose_context')?.loseContext()
-    if (!context) setReady(true)
+    const graphics = hasGraphics()
+    setSupported(graphics)
+    if (!graphics) setReady(true)
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
     const sync = () => setReducedMotion(preference.matches)
     sync()
@@ -199,18 +208,17 @@ export function PolarExperience() {
     return () => preference.removeEventListener('change', sync)
   }, [])
 
-  return <div className="journey-track"><main id="app">
+  return <div className="journey-track"><main id="app" data-loading={ready ? undefined : true}>
     <GlitchEffects />
     <div id="webgl" aria-hidden="true">
-      {supported === false ? <Fallback /> : supported && <SceneBoundary onFailure={() => setReady(true)}><App3D onReady={() => setReady(true)} onLoading={() => setReady(false)} reducedMotion={reducedMotion} journey={journey} /></SceneBoundary>}
+      {supported === false ? <Fallback /> : supported && <SceneBoundary onFailure={onReady}><Scene onReady={onReady} onLoading={onLoading} reducedMotion={reducedMotion} journey={journey} /></SceneBoundary>}
     </div>
     <div className="vignette" />
     <div id="ice-measurements" aria-hidden="true" />
     <CrystalReadout />
     <CrystalReadout kind="projects" />
     <CrystalReadout kind="about" />
-    <SocialControls />
-    <div className="crystal-atmosphere" aria-hidden="true"><span>DESIGN / ENGINEERING</span><span>01 / SYSTEMS</span></div>
+    <SocialControls ready={ready} />
     <header className="identity">
       <h1><Wordmark reducedMotion={reducedMotion} /></h1>
       <p className="role">// Software Engineer</p>
@@ -223,12 +231,11 @@ export function PolarExperience() {
     </aside>
     <footer className="bottom-bar">
       <ThemeToggle />
-      <button className="sound-toggle" onClick={() => void portfolioAudio.toggle()} aria-pressed={sound} aria-busy={audioState.loading} aria-label={sound ? 'Mute all sounds' : 'Enable scene sounds and music'} data-sound="short" data-glitch-trigger>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M11 4 5 9H2v6h3l6 5V4Z" />{sound ? <><path d="M15 8c2 2 2 6 0 8M18 5c4 4 4 10 0 14" /></> : <path d="m16 9 6 6m0-6-6 6" />}</svg>
-        <span>Sound: {audioState.blocked ? 'Enable' : audioState.loading && !sound ? 'Loading' : sound ? 'On' : 'Off'}</span>
-      </button>
+      <SoundToggle />
     </footer>
-    <span className="sr-only" role="status">{audioState.failed ? 'Some sounds could not load. Toggle sound to retry.' : audioState.blocked ? 'Your browser requires a click or tap to start sound.' : ''}</span>
+    {/* After the header and buttons: over a separate layer they would each need one too. */}
+    <div className="crystal-atmosphere" aria-hidden="true"><span>DESIGN / ENGINEERING</span><span>01 / SYSTEMS</span></div>
+    <SoundStatus />
     <div id="loader" data-ready={ready} role="status" aria-live="polite" aria-label={ready ? 'Scene ready' : 'Preparing the landscape'}>
       <span className="loader-name">TUAHA SHAIKH</span><span className="ascii" aria-hidden="true">---===+++===---</span><span className="loader-caption">ASSEMBLING A SMALL WORLD</span>
     </div>

@@ -5,28 +5,18 @@ import { useFrame,useThree,type ThreeEvent } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { Journey } from './journey'
 import { ringJourney } from './ring-journey'
-import { ParticleSimulation } from './particle-simulation'
+import type { ParticleSimulation } from './particle-simulation'
 import { SOCIAL_LINKS,socialIndex } from './social-links'
 import { portfolioAudio } from './audio-engine'
 
-export function SocialParticles({core,geometry,volumes,material,journey,reduced,virtual,onPrepared}:{core:React.RefObject<THREE.Points|null>;geometry:THREE.BufferGeometry;volumes:THREE.Texture[];material:THREE.ShaderMaterial;journey:React.RefObject<Journey>;reduced:boolean;virtual:THREE.PerspectiveCamera;onPrepared:()=>void}){
+export function SocialParticles({core,field,material,journey,reduced,virtual}:{core:React.RefObject<THREE.Points|null>;field:ParticleSimulation;material:THREE.ShaderMaterial;journey:React.RefObject<Journey>;reduced:boolean;virtual:THREE.PerspectiveCamera}){
   const {gl}=useThree()
   const plane=useRef<THREE.Mesh>(null)
   const selected=useRef(0),active=useRef(false),wasReduced=useRef(reduced)
-  const field=useMemo(()=>new ParticleSimulation(geometry,volumes),[geometry,volumes])
-  const fieldLifetime=useMemo(()=>({users:0}),[field])
   const pointer=useMemo(()=>({brush:new THREE.Vector2(10,10),last:new THREE.Vector2(10,10),velocity:new THREE.Vector2(),initialized:false,lastMove:0}),[])
   const weights=useMemo(()=>new THREE.Vector4(1,0,0,0),[])
   const view=useMemo(()=>({matrix:new THREE.Matrix4(),rotation:new THREE.Matrix4(),basis:new THREE.Matrix3(),projection:new THREE.Matrix4()}),[])
-  useEffect(()=>{
-    fieldLifetime.users++
-    field.clear();material.uniforms.particlePositions.value=field.position
-    let cancelled=false
-    const preparation=field.prepare(gl).then(()=>{if(!cancelled)onPrepared()}).catch(error=>console.error('Particle field preparation:',error))
-    // Strict Mode replays effects using the same field. Do not delete shader
-    // programs while compileAsync is still polling them, or while replay uses them.
-    return()=>{cancelled=true;fieldLifetime.users--;void preparation.then(()=>{if(fieldLifetime.users===0)field.dispose()})}
-  },[field,fieldLifetime,gl,material,onPrepared])
+  useEffect(()=>{field.clear();material.uniforms.particlePositions.value=field.position},[field,material])
   useEffect(()=>{
     const select=(event:Event)=>{
       const detail=(event as CustomEvent<unknown>).detail
@@ -94,6 +84,7 @@ export function SocialParticles({core,geometry,volumes,material,journey,reduced,
     // Letters stay readable. The GitHub sculpture keeps the slow full rotation.
   },.16)
   return <mesh ref={plane} name="particle-social-target" position={[0,-9.785,0]} renderOrder={13} visible={false} onPointerMove={hover} onPointerOut={()=>{gl.domElement.style.cursor=''}} onClick={event=>{if(ringJourney(journey.current.value).contact<.1)return;event.stopPropagation();window.open(SOCIAL_LINKS[selected.current].href,'_blank','noopener,noreferrer')}}>
-    <planeGeometry args={[.6,.72]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+    <planeGeometry args={[.6,.72]} />{/* Only the pointer uses this surface. Drawing it, even at zero opacity, made
+    three look its program up again for each side in every frame. */}<meshBasicMaterial visible={false} side={THREE.DoubleSide} />
   </mesh>
 }

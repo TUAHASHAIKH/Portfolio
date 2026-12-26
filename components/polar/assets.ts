@@ -1,19 +1,9 @@
 import * as THREE from 'three'
-import type { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { acquireDecoders } from './asset-decoders'
+import { CRYSTAL_FILES, fetchAhead } from './downloads'
 
 export type IcePiece = { geometry: THREE.BufferGeometry; center: THREE.Vector3; seed: THREE.Vector3 }
 export type PolarAssets = Awaited<ReturnType<typeof loadPolarAssets>>
-
-// Three exposes this task API at runtime, but its companion typings omit it.
-type AttributeDecoder = DRACOLoader & {
-  decodeGeometry(buffer: ArrayBuffer, config: {
-    attributeIDs: Record<string, number>
-    attributeTypes: Record<string, string>
-    useUniqueIDs: boolean
-    vertexColorSpace: string
-  }): Promise<THREE.BufferGeometry>
-}
 
 function separateIce(source: THREE.BufferGeometry): IcePiece[] {
   const batches = source.getAttribute('batchId')
@@ -51,23 +41,15 @@ function separateIce(source: THREE.BufferGeometry): IcePiece[] {
 }
 
 export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
-  const { draco, ktx, release } = acquireDecoders(renderer)
+  const { loadGeometry, loadTexture, release } = acquireDecoders(renderer)
   const geometries: THREE.BufferGeometry[] = [], textures: THREE.Texture[] = []
-  async function geometry(name: string, ice = false, customAttributes?: string[]) {
-    const response = await fetch(`/scene/geometry/${name}.drc`)
-    if (!response.ok) throw new Error(`Could not load ${name}`)
-    const attributes = customAttributes || (ice ? ['position', 'normal', 'uv', 'centr', 'rand', 'emission', 'batchId'] : ['position', 'normal', 'uv'])
-    const result = await (draco as AttributeDecoder).decodeGeometry(await response.arrayBuffer(), {
-      attributeIDs: Object.fromEntries(attributes.map((key, index) => [key, index])),
-      attributeTypes: Object.fromEntries(attributes.map(key => [key, key === 'batchId' ? 'Uint16Array' : 'Float32Array'])),
-      useUniqueIDs: true,
-      vertexColorSpace: THREE.LinearSRGBColorSpace,
-    })
+  async function geometry(name: string, attributes = ['position', 'normal', 'uv']) {
+    const result = await loadGeometry(name, attributes)
     geometries.push(result)
     return result
   }
-  async function texture(name: string, data = false) {
-    const result = (await ktx.loadAsync(`/scene/textures/${name}.ktx2`)).clone()
+  async function texture(name: string, data = false, packed = false) {
+    const result = await loadTexture(name, packed)
     result.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace
     if (data) { result.magFilter = THREE.LinearFilter; result.minFilter = THREE.LinearFilter }
     result.needsUpdate = true
@@ -77,16 +59,18 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
   }
   const dispose = () => { geometries.forEach(item => item.dispose()); textures.forEach(item => item.dispose()); release() }
   try {
-    const [ice, ground, mountain, patch, closed, opened, groundMap, glow, terrainMap, mountainMap, grade, wind, introCage, introOutline, introParticles, numbers, introTriangles, introMosaic] = await Promise.all([
-      geometry('igloo', true), geometry('ground'), geometry('mountain'), geometry('patch'),
+    const loading = Promise.all([
+      geometry('igloo', ['position', 'normal', 'uv', 'centr', 'rand', 'emission', 'batchId']), geometry('ground'), geometry('mountain'), geometry('patch'),
       texture('igloo_color'), texture('igloo_exploded_color'), texture('ground_color'), texture('ground_glow'),
-      texture('terrain_color'), texture('mountain_color'), texture('grade', true), texture('wind_noise'),
-      geometry('intro-cage', false, ['position', 'color', 'centr']),
-      geometry('intro-outline', false, ['position', 'color']),
-      geometry('intro-particles', false, ['position', 'color']), texture('numbers', true),
+      texture('terrain_color'), texture('mountain_color'), texture('grade', true, true), texture('wind_noise'),
+      geometry('intro-cage', ['position', 'color', 'centr']),
+      geometry('intro-outline', ['position', 'color']),
+      geometry('intro-particles', ['position', 'color']), texture('numbers', true),
       // The reference uses the same triangle atlas for crystals and terrain.
       texture('crystal_triangles'), texture('intro_mosaic'),
     ])
+    fetchAhead(CRYSTAL_FILES)
+    const [ice, ground, mountain, patch, closed, opened, groundMap, glow, terrainMap, mountainMap, grade, wind, introCage, introOutline, introParticles, numbers, introTriangles, introMosaic] = await loading
     const pieces = separateIce(ice)
     pieces.forEach(piece => geometries.push(piece.geometry))
     wind.wrapS = wind.wrapT = THREE.RepeatWrapping
@@ -99,5 +83,5 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
     // Decoders are only needed during the initial load.
     release()
     return { pieces, ground, mountain, patch, closed, opened, groundMap, glow, terrainMap, mountainMap, grade, wind, introCage, introOutline, introParticles, numbers, introTriangles, introMosaic, dispose }
-  } catch (error) { dispose(); throw error }
+  } catch (error) { release(true); dispose(); throw error }
 }

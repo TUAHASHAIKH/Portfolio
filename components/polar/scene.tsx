@@ -4,20 +4,22 @@ import { night } from './theme-uniform'
 import { ThemeLighting } from './theme-lighting'
 import { celestial } from './celestial'
 import { skyUniforms } from './sky-motion'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { bakeSkyLattice } from './sky-lattice'
+import { addEffect, Canvas, events, useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, lazy, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { loadPolarAssets, type PolarAssets } from './assets'
 import { liftLandscape, makeTerrainMaterial, surfaceVertex } from './materials'
 import { makeIceBatch } from './ice-batch'
 import { compileForTarget } from './shader-preparation'
-import { readyJourneyTarget } from './scene-readiness'
+import { PostPipeline } from './post-pipeline'
+import { adaptResolution, drawnRatio, frameBudget, gpuDeadline, recordGpu, resolution } from './resolution'
+import { isSettled, readyJourneyTarget, sectionFailed } from './scene-readiness'
+import { keepTrying } from './keep-trying'
+import { closeDecoders } from './asset-decoders'
+import { hasGraphics } from './graphics'
+import { followDisplay } from './frame-clock'
 import { Measurements } from './measurements'
 import { Wind } from './wind'
 import { Assembly } from './assembly'
@@ -25,12 +27,26 @@ import { advanceLanding, landingPose } from './landing-motion'
 import { ringJourney } from './ring-journey'
 import { advanceJourney, forwardAtBoundary, reverseAtBoundary } from './journey-motion'
 import { portfolioAudio } from './audio-engine'
+import { socialMasks } from './social-links'
+import { rehearseParticles } from './particle-simulation'
 import { glitchEnvelope } from './glitch-motion'
-import { ease, range, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
+import { ease, range, curtainHeight, returnProgress, returnChoreography, landscapeTravel, journeyView, crystalJourney, crystalCenter, isCrystalKind, CRYSTAL_KINDS, JOURNEY_END, type Journey } from './journey'
+
+// By default every wheel notch also tests each triangle under the pointer. No
+// object here listens for the wheel, so scrolling must not pay for that.
+const pointerEvents: typeof events = store => {
+  const manager = events(store), { onWheel: _, ...handlers } = manager.handlers!
+  return { ...manager, handlers: handlers as typeof manager.handlers }
+}
 
 type Motion = { fast: number; slow: number }
-const Crystal = lazy(() => import('./crystal').then(module => ({ default: module.Crystal })))
-const Rings = lazy(() => import('./rings').then(module => ({ default: module.Rings })))
+// Their code is asked for twice, but must only be looked for once.
+let crystalModule: Promise<typeof import('./crystal') | undefined> | undefined
+let ringModule: Promise<typeof import('./rings') | undefined> | undefined
+const crystalCode = () => crystalModule ??= keepTrying(() => import('./crystal'), sectionFailed('crystal'))
+const ringCode = () => ringModule ??= keepTrying(() => import('./rings'), sectionFailed('rings'))
+const Crystal = lazy(() => crystalCode().then(module => ({ default: module!.Crystal })))
+const Rings = lazy(() => ringCode().then(module => ({ default: module!.Rings })))
 const radians = (degrees: number) => degrees * Math.PI / 180
 // Convert the reference's 60 Hz interpolation coefficients into per-second rates.
 const pointerResponse = -60 * Math.log(1 - .05)
@@ -73,149 +89,57 @@ function PostProcessing({ assets, journey, reduced, prepared, onReady }: { asset
     }
   }, [])
   useEffect(() => { if (reduced) glitch.current.started = -Infinity }, [reduced])
-  const pipeline = useMemo(() => {
-    const composer = new EffectComposer(gl)
-    const render = new RenderPass(scene, camera)
-    const grade = new ShaderPass({
-      uniforms: { night, tDiffuse: { value: null }, grade: { value: assets.grade }, crystalGrade: { value: assets.grade }, crystalMix: { value: 0 }, ringMix: { value: 0 } },
-      vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `
-        uniform sampler2D tDiffuse;
-        uniform highp sampler3D grade;
-        uniform highp sampler3D crystalGrade;
-        uniform float night;
-        uniform float crystalMix;
-        uniform float ringMix;
-        varying vec2 vUv;
-        vec3 lookup(vec3 point){return mix(texture(grade,(point+.5)/32.).rgb,texture(crystalGrade,(point+.5)/32.).rgb,crystalMix);}
-        vec3 interpolateGrade(vec3 color){
-          vec3 point=clamp(color,0.,1.)*31.;
-          vec3 base=floor(point), weights=fract(point);
-          mat3 axes=mat3(1.);
-          float temporary;vec3 axis;
-          if(weights.x<weights.y){temporary=weights.x;weights.x=weights.y;weights.y=temporary;axis=axes[0];axes[0]=axes[1];axes[1]=axis;}
-          if(weights.y<weights.z){temporary=weights.y;weights.y=weights.z;weights.z=temporary;axis=axes[1];axes[1]=axes[2];axes[2]=axis;}
-          if(weights.x<weights.y){temporary=weights.x;weights.x=weights.y;weights.y=temporary;axis=axes[0];axes[0]=axes[1];axes[1]=axis;}
-          return lookup(base)*(1.-weights.x)+lookup(base+axes[0])*(weights.x-weights.y)+lookup(base+axes[0]+axes[1])*(weights.y-weights.z)+lookup(base+1.)*weights.z;
-        }
-        void main(){
-          vec3 original = texture2D(tDiffuse,vUv).rgb;
-          vec3 color = clamp(original,0.,1.);
-          color = mix(color*12.92,1.055*pow(color,vec3(1./2.4))-.055,step(vec3(.0031308),color));
-          color = interpolateGrade(color);
-          color = mix(color/12.92,pow((color+.055)/1.055,vec3(2.4)),step(vec3(.04045),color));
-          // Bound ring highlights before bloom, as the reference LUT does,
-          // while preserving the established grey ring palette.
-          gl_FragColor=vec4(mix(mix(color,clamp(original,0.,1.),ringMix),original,night),1.);
-        }
-      `,
-    })
-    // Grade in display space, bloom in linear light, then convert once for the screen.
-    const bloom = new UnrealBloomPass(new THREE.Vector2(size.width, size.height), .14, .55, .9)
-    const distortion = new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, amount: { value: 0 }, curtain: { value: 0 }, blocks: { value: assets.wind }, glitch: { value: 0 }, glitchSeed: { value: 0 } },
-      vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `uniform sampler2D tDiffuse;uniform sampler2D blocks;uniform float amount;uniform float curtain;uniform float glitch;uniform float glitchSeed;varying vec2 vUv;
-        float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-        void main(){vec2 uv=vUv, direction=uv-vec2(.5,.49);
-          float intensity=amount*(curtain>0.?1.-smoothstep(.03,.45,abs(uv.y-curtain)):1.);
-          float tile=hash(floor(uv*vec2(140.,85.)));
-          uv+=direction*tile*intensity*.018;
-          float block=texture2D(blocks,vUv*vec2(.55,2.2)+vec2(glitchSeed,glitchSeed*.37)).g;
-          float tear=(block*2.-1.)*step(.55,block)*glitch;
-          uv.x+=tear*.009;
-          vec3 color=vec3(0.);
-          for(int i=0;i<8;i++){vec2 sampleUv=uv-direction*float(i)*intensity*.008;
-            vec2 split=direction*intensity*.008+vec2(tear*.0012,0.);
-            color+=vec3(texture2D(tDiffuse,sampleUv+split).r,texture2D(tDiffuse,sampleUv).g,texture2D(tDiffuse,sampleUv-split).b)/8.;}
-          color=mix(color,vec3(.36,.39,.46),intensity*.14);
-          gl_FragColor=vec4(color,1.);}`,
-    })
-    const frost = new ShaderPass({
-      uniforms:{tDiffuse:{value:null},blue:{value:assets.wind},squares:{value:assets.wind},amount:{value:0},time:{value:0},opacity:{value:0},resolution:{value:new THREE.Vector2()}},
-      vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader:`uniform sampler2D tDiffuse;uniform sampler2D blue;uniform sampler2D squares;uniform float amount;uniform float time;uniform float opacity;uniform vec2 resolution;varying vec2 vUv;
-        void main(){vec2 p=vUv-.5;p.x*=resolution.x/resolution.y;
-          float grain=texture2D(blue,gl_FragCoord.xy/128.+fract(time*.13)).r;float angle=(grain-.5)*.3*amount;
-          p=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*p;
-          p.x/=resolution.x/resolution.y;vec2 uv=p+.5;
-          float tile=texture2D(squares,vUv*2.+floor(time*.7)*.13).g;uv+=(tile-.5)*amount*.014;
-          vec2 split=(uv-.5)*amount*.006;
-          vec3 color=vec3(texture2D(tDiffuse,uv+split).r,texture2D(tDiffuse,uv).g,texture2D(tDiffuse,uv-split).b);
-          float glare=pow(vUv.x*vUv.y,2.)*(sin(vUv.x*3.+vUv.y*2.+time*.2)*.4+.4);
-          color+=vec3(.8,.9,1.)*glare*grain*.35*opacity;
-          color+=(grain-.5)*.006*opacity;gl_FragColor=vec4(color,1.);}`,
-    })
-    const output = new OutputPass()
-    composer.addPass(render); composer.addPass(grade); composer.addPass(bloom); composer.addPass(distortion); composer.addPass(frost); composer.addPass(output)
-    return { composer, render, grade, bloom, distortion, frost, output, prepared: false }
-  }, [gl, scene, camera, assets.grade])
+  const pipeline = useMemo(() => ({ passes: new PostPipeline(assets.grade, assets.wind), time: 0, prepared: false }), [gl, scene, camera, assets.grade, assets.wind])
   const pipelineLifetime=useMemo(()=>({users:0,preparation:Promise.resolve()}),[pipeline])
   useEffect(() => {
-    pipeline.composer.setPixelRatio(dpr)
-    pipeline.composer.setSize(size.width,size.height)
-  }, [pipeline,size.width,size.height,dpr])
+    pipeline.passes.setSize(gl, Math.floor(size.width * dpr), Math.floor(size.height * dpr))
+  }, [gl,pipeline,size.width,size.height,dpr])
   useEffect(() => {
     // Prepare the full pass chain, including bloom's five blur variants, before
     // linking any of it in a visible frame or under the first wheel gesture.
-    const warmScene = new THREE.Scene()
-    const geometry = new THREE.PlaneGeometry(2, 2)
-    const target = new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
-    const camera = new THREE.OrthographicCamera(-1,1,1,-1,0,1)
     let cancelled = false
-    for (const material of [pipeline.grade.material,pipeline.distortion.material,pipeline.frost.material,pipeline.bloom.materialHighPassFilter,...pipeline.bloom.separableBlurMaterials,pipeline.bloom.compositeMaterial,pipeline.bloom.blendMaterial]) {
-      warmScene.add(new THREE.Mesh(geometry,material))
-    }
-    pipelineLifetime.preparation=compileForTarget(gl, warmScene, camera, target).then(() => {
+    pipelineLifetime.preparation=pipeline.passes.prepare(gl).then(() => {
       if (cancelled) return
       pipeline.prepared = true
       invalidate(3)
     })
       .catch(error => { if (!cancelled) { console.error('Transition shader preparation:', error); pipeline.prepared = true; invalidate(3) } })
-      .finally(() => target.dispose())
-    return () => { cancelled = true; geometry.dispose(); target.dispose() }
+    return () => { cancelled = true }
   }, [gl, pipeline,pipelineLifetime,invalidate])
   useEffect(() => {
     pipelineLifetime.users++
     return()=>{pipelineLifetime.users--;void pipelineLifetime.preparation.then(()=>{
       if(pipelineLifetime.users!==0)return
-      pipeline.render.dispose();pipeline.grade.dispose();pipeline.bloom.dispose();pipeline.distortion.dispose();pipeline.frost.dispose();pipeline.output.dispose();pipeline.composer.dispose()
+      pipeline.passes.dispose()
     })}
   }, [pipeline,pipelineLifetime])
   useFrame((_, delta) => {
     if (!prepared.current || !pipeline.prepared) return
     const p = journey.current.value
-    // At full night this pass is exactly the identity. Keep it for the
-    // transition, then avoid a full-resolution copy and eight 3D LUT reads.
-    pipeline.grade.enabled = night.value < 1
-    pipeline.grade.uniforms.night.value = night.value
-    pipeline.grade.uniforms.crystalGrade.value = scene.userData.crystalGrade || assets.grade
-    pipeline.grade.uniforms.crystalMix.value = ease(range(p, .4, .9))*(1-ease(range(p,8.6,9.8)))
     const rings = Number(scene.userData.ringOpacity || 0)
     const ringTone=rings*(1-ease(range(p,8.6,9.6)))
-    pipeline.grade.uniforms.ringMix.value = ringTone
-    // Keep the distant grains distinct. Broad, low-threshold bloom turns the
-    // whole forming sculpture into a light source during the ring approach.
-    pipeline.bloom.strength = THREE.MathUtils.lerp(.14,.18,ringTone)
-    pipeline.bloom.threshold = .9
-    pipeline.bloom.radius = .55
-    pipeline.frost.enabled = rings > .001
-    pipeline.frost.uniforms.amount.value = reduced ? 0 : Number(scene.userData.ringProximity || 0)
-    pipeline.frost.uniforms.opacity.value = rings
-    pipeline.frost.uniforms.blue.value = scene.userData.ringBlue || assets.wind
-    pipeline.frost.uniforms.squares.value = scene.userData.ringScroll || assets.wind
-    if(!reduced)pipeline.frost.uniforms.time.value += Math.min(delta,.1)
-    pipeline.frost.uniforms.resolution.value.set(size.width,size.height)
-    const strength = journeyView(p).distortion
+    if(!reduced)pipeline.time += Math.min(delta,.1)
     const elapsed = performance.now() / 1000 - glitch.current.started
     const glitchAmount = reduced ? 0 : glitchEnvelope(elapsed,glitch.current.duration)
-    pipeline.distortion.uniforms.glitch.value = glitchAmount
-    pipeline.distortion.uniforms.glitchSeed.value = glitchAmount > 0 ? glitch.current.seed + Math.floor(elapsed / glitch.current.duration * 3) * .17 : 0
-    pipeline.distortion.uniforms.blocks.value = scene.userData.ringScroll || assets.wind
-    pipeline.distortion.uniforms.amount.value = reduced ? 0 : strength
-    pipeline.distortion.uniforms.curtain.value = returnProgress(p)
-    pipeline.distortion.enabled = !reduced && (strength > .001 || glitchAmount > .001)
-    pipeline.composer.render(delta)
+    pipeline.passes.render(gl, scene, camera, {
+      crystalGrade: scene.userData.crystalGrade || assets.grade,
+      crystalMix: ease(range(p, .4, .9))*(1-ease(range(p,8.6,9.8))),
+      ringMix: ringTone,
+      // Keep the distant grains distinct. Broad, low-threshold bloom turns the
+      // whole forming sculpture into a light source during the ring approach.
+      bloom: THREE.MathUtils.lerp(.14,.18,ringTone),
+      distortion: reduced ? 0 : journeyView(p).distortion,
+      curtain: returnProgress(p),
+      glitch: glitchAmount,
+      glitchSeed: glitchAmount > 0 ? glitch.current.seed + Math.floor(elapsed / glitch.current.duration * 3) * .17 : 0,
+      blocks: scene.userData.ringScroll || assets.wind,
+      frost: rings,
+      frostAmount: reduced ? 0 : Number(scene.userData.ringProximity || 0),
+      blue: scene.userData.ringBlue || assets.wind,
+      squares: scene.userData.ringScroll || assets.wind,
+      time: pipeline.time,
+      aspect: size.width / size.height,
+    })
     if (!painted.current) {
       painted.current = true
       gl.domElement.closest('#app')?.setAttribute('data-hero-ready', 'true')
@@ -231,7 +155,11 @@ function Ice({ assets, cursor, engaged, reduced, intro, journey, lift }: { asset
   const mesh = useRef<THREE.Mesh>(null)
   const batch = useMemo(() => makeIceBatch(assets), [assets])
   const resources = useMemo(() => assets.pieces.map(piece => {
-    return { ...piece, transform: new THREE.Object3D(), motion: { fast: 0, slow: 0 } as Motion, bounce: { fast: 0, slow: 0 } as Motion, point: piece.center.clone() }
+    const { x, y, z } = piece.seed
+    return {
+      ...piece, transform: new THREE.Object3D(), motion: { fast: 0, slow: 0 } as Motion, bounce: { fast: 0, slow: 0 } as Motion, point: piece.center.clone(),
+      anchored: THREE.MathUtils.smoothstep(piece.center.y, .45, .7), spread: THREE.MathUtils.lerp(.5, 2, z), phase: x * 12.342, turn: [y * 30, z * 30, x * 30],
+    }
   }), [assets])
   useEffect(() => () => batch.dispose(), [batch])
   useFrame((_, frameDelta) => {
@@ -246,38 +174,41 @@ function Ice({ assets, cursor, engaged, reduced, intro, journey, lift }: { asset
     batch.material.uniforms.materialize.value = landing.iceReveal
     batch.material.uniforms.time.value = idle.current
     const arrival=landing.breathing
-    if(outline.current)outline.current.opacity=p>8.6&&!reduced?returning.scatter*returning.arrival*.32:0
+    if(outline.current){
+      outline.current.opacity=p>8.6&&!reduced?returning.scatter*returning.arrival*.32:0
+      outline.current.visible=outline.current.opacity>0||!landing.complete
+    }
+    const time=idle.current, swell=Math.cos(-time)*.5+.5
+    // Every block eases by the same share of its remaining way, as damp() would.
+    const bounceShare=1-Math.exp(-pointerResponse*delta), blockShare=1-Math.exp(-blockResponse*delta)
+    const { lerp }=THREE.MathUtils
     resources.forEach((piece, index) => {
-      const mesh = piece.transform
-      const distance = piece.center.distanceTo(cursor)
-      const influence = 1 - THREE.MathUtils.smoothstep(distance, 1, 3)
-      const anchored = THREE.MathUtils.smoothstep(piece.center.y, .45, .7)
+      const { transform: mesh, anchored, bounce, motion, turn }=piece
       // Reference motion: two intersecting waves open individual blocks, while
       // the cursor's local opening varies with each block's original random seed.
-      const time=idle.current
-      const breathing=.2*(Math.sin(-time*2+piece.center.x)*.5+.5)*(Math.cos(-time)*.5+.5)*THREE.MathUtils.lerp(.5,2,piece.seed.z)
-      const hover=engaged.current?influence*(.5+.3*Math.sin(time+piece.seed.x*12.342)*piece.seed.y):0
+      const breathing=.2*(Math.sin(-time*2+piece.center.x)*.5+.5)*swell*piece.spread
+      const hover=engaged.current?(1-THREE.MathUtils.smoothstep(piece.center.distanceTo(cursor),1,3))*(.5+.3*Math.sin(time+piece.phase)*piece.seed.y):0
       const opening=reduced?0:Math.max(breathing,hover)*hero*arrival
       const target=opening*anchored
       // Ground bounce follows the opening even on anchored bottom blocks.
-      piece.bounce.fast=reduced?0:THREE.MathUtils.damp(piece.bounce.fast,opening,pointerResponse,delta)
-      piece.bounce.slow=reduced?0:THREE.MathUtils.damp(piece.bounce.slow,piece.bounce.fast,pointerResponse,delta)
+      bounce.fast=reduced?0:lerp(bounce.fast,opening,bounceShare)
+      bounce.slow=reduced?0:lerp(bounce.slow,bounce.fast,bounceShare)
       // Preserve the reference's two-stage easing without the previous extra slowdown.
-      piece.motion.fast = reduced?0:THREE.MathUtils.damp(piece.motion.fast, target, blockResponse, delta)
-      piece.motion.slow = reduced?0:THREE.MathUtils.damp(piece.motion.slow, piece.motion.fast, blockResponse, delta)
+      motion.fast=reduced?0:lerp(motion.fast,target,blockShare)
+      motion.slow=reduced?0:lerp(motion.slow,motion.fast,blockShare)
       // Assembly is scroll-driven, so reversal retraces the same loose pieces
       // without waiting for the hover spring or replaying an intro timer.
       const assembly=p>8.6&&!reduced?returning.scatter*anchored*(.5+piece.seed.y*.15):0
-      const amount = piece.motion.slow+assembly
+      const amount = motion.slow+assembly
       mesh.position.copy(piece.center).addScaledVector(piece.center, amount)
       mesh.rotation.set(
-        Math.cos(piece.seed.y * 30 + amount * 2) * amount * .5,
-        Math.cos(piece.seed.z * 30 + amount * 2) * amount * .5,
-        Math.cos(piece.seed.x * 30 + amount * 2) * amount * .5,
+        Math.cos(turn[0] + amount * 2) * amount * .5,
+        Math.cos(turn[1] + amount * 2) * amount * .5,
+        Math.cos(turn[2] + amount * 2) * amount * .5,
         'YZX',
       )
       mesh.updateMatrix()
-      batch.write(index, mesh.matrix, amount, piece.bounce.slow)
+      batch.write(index, mesh.matrix, amount, bounce.slow)
       piece.point.copy(mesh.position)
     })
     batch.texture.needsUpdate = true
@@ -296,6 +227,7 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   const prepared = useRef(false)
   const pointer = useMemo(() => new THREE.Vector2(), [])
   const landscape = useRef<THREE.Group>(null)
+  const covered = useRef({ height: 0, box: new THREE.Vector4() })
   const lift = useMemo(()=>({ value: 0 }),[])
   const rayPointer = useMemo(()=>new THREE.Vector2(),[])
   const retreat = useMemo(() => new THREE.Vector3(), [])
@@ -404,24 +336,46 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   useEffect(() => {
     let cancelled = false
     const target = new THREE.WebGLRenderTarget(16,16,{type:THREE.HalfFloatType})
+    const lattice = bakeSkyLattice(gl).then(baked => {
+      if (!cancelled) skyUniforms.skyLattice.value = baked.texture
+      return baked
+    })
     // Queue hero shader compilation before the first visible draw. Waiting on
     // parallel compilation avoids blocking the first animation frame on link.
-    void compileForTarget(gl,scene,camera,target).then(() => {
-      if (!cancelled) { prepared.current = true; invalidate() }
+    void Promise.all([compileForTarget(gl,scene,camera,target),lattice]).then(() => {
+      if (cancelled) return
+      // Some of it, such as the finished igloo, first shows in the middle of the
+      // entrance. Drawing that now puts its shape and pictures in place in time.
+      const later: THREE.Object3D[] = [], previous = gl.getRenderTarget()
+      landscape.current?.traverse(object => { if (!object.visible) { object.visible = true; later.push(object) } })
+      try { gl.setRenderTarget(target); gl.render(scene,camera) }
+      finally { gl.setRenderTarget(previous); for (const object of later) object.visible = false }
+      prepared.current = true; invalidate()
     }).catch(error => {
       if (!cancelled) { console.error('Landscape shader preparation:',error); prepared.current = true; invalidate() }
     }).finally(() => target.dispose())
-    return () => { cancelled = true }
+    return () => { cancelled = true; void lattice.then(baked => baked.dispose(), () => {}) }
   }, [gl,scene,camera,invalidate])
   useEffect(() => () => Object.values(surfaces).forEach(material => material.dispose()), [surfaces])
+  useEffect(() => {
+    // Every render call would otherwise work out all positions again, up to four
+    // times a frame. The landscape never moves on this side of the GPU, so its
+    // positions are settled here; the frame callback below refreshes the rest once.
+    landscape.current?.traverse(object => { object.updateMatrix(); object.matrixAutoUpdate = false })
+    landscape.current?.updateMatrixWorld(true)
+    scene.matrixWorldAutoUpdate = false
+    return () => { scene.matrixWorldAutoUpdate = true }
+  }, [scene])
+  // By now everything has its pose for this frame, and nothing has been drawn yet.
+  useFrame(() => { for (const object of scene.children) if (object.visible) object.updateMatrixWorld() }, .18)
   useFrame((_, frameDelta) => {
     if (!prepared.current) return
     const delta = Math.min(frameDelta, .25), mobile = size.width < 700
     const p = journey.current.value
     lift.value=reduced?0:landscapeTravel(p)
     if (landscape.current) {
-      landscape.current.visible = p < .94 || p > 8.6 || gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') !== 'true'
-      landscape.current.position.y = 0
+      covered.current.height = gl.domElement.closest('#app')?.getAttribute('data-crystal-ready') === 'true' ? curtainHeight(journeyView(p).mist) : 0
+      landscape.current.visible = p > 8.6 || assembling || covered.current.height < 1
     }
     const distance = mobile ? 1.65 : 1
     introTime.current = advanceLanding(introTime.current,frameDelta,reduced)
@@ -449,6 +403,9 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
       material.uniforms.introAlpha.value = material===surfaces.mountain?landing.mountainAlpha:landing.terrainAlpha
     }
     surfaces.snowBed.uniforms.introAlpha.value=landing.terrainAlpha
+    // It discards every pixel in daylight. The hidden entrance still draws it once,
+    // so that the first nightfall does not have to wait for its shader.
+    surfaces.snowBed.visible=night.value>=.001||!landing.complete
     surfaces.haze.uniforms.introAlpha.value=landing.mist
     surfaces.sky.uniforms.reveal.value=landing.sky
     const app = gl.domElement.closest('#app'), introduced = String(landing.introduced)
@@ -461,7 +418,7 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     ray.ray.intersectPlane(plane, target)
     if(reduced)cursor.copy(target)
     else cursor.lerp(target, 1 - Math.exp(-pointerResponse * delta))
-    const dpr = gl.getPixelRatio()
+    const dpr = drawnRatio(gl)
     if (!reduced) windTime.current += delta
     for (const material of Object.values(surfaces)) {
       material.uniforms.resolution?.value.set(size.width * dpr, size.height * dpr)
@@ -470,9 +427,18 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
     surfaces.ground.uniforms.cursor.value.copy(cursor)
     surfaces.ground.uniforms.groundLight.value = reduced?.1:THREE.MathUtils.damp(surfaces.ground.uniforms.groundLight.value, engaged.current ? .8 : .1, 1.4, delta)
   },-1)
+  // The sky is the landscape's first draw and the crystal backdrop follows its
+  // last. In between, leave out the rows that the risen curtain will replace.
+  const clipCovered = (renderer: THREE.WebGLRenderer) => {
+    const target = renderer.getRenderTarget(), { height, box } = covered.current
+    const rows = target ? Math.floor(target.viewport.w * height) - 1 : 0
+    if (!target || rows <= 0) return
+    renderer.state.scissor(box.set(0, rows, target.viewport.z, target.viewport.w - rows))
+    renderer.state.setScissorTest(true)
+  }
   return <>
     <group ref={landscape} name="polar-landscape">
-    <mesh name="landscape-sky" material={surfaces.sky} renderOrder={-10}><sphereGeometry args={[700, 12, 12]} /></mesh>
+    <mesh name="landscape-sky" material={surfaces.sky} renderOrder={-10} onBeforeRender={clipCovered}><sphereGeometry args={[700, 12, 12]} /></mesh>
     <mesh name="continuous-snow-bed" material={surfaces.snowBed} position={[0,-2.5,0]} rotation={[-Math.PI/2,0,0]} renderOrder={-5}><planeGeometry args={[1200,1200]} /></mesh>
     {mountains.map((item, index) => <mesh key={`mountain-${index}`} geometry={assets.mountain} material={surfaces.mountain} position={tuple(item.position)} scale={tuple(item.scale)} rotation={tuple(item.rotation.map(radians))} renderOrder={0} />)}
     {terrain.map((item, index) => <mesh key={`terrain-${index}`} geometry={assets.ground} material={surfaces.terrain} position={tuple(item.position)} scale={tuple(item.scale)} rotation={tuple(item.rotation.map(radians))} renderOrder={1} />)}
@@ -490,30 +456,30 @@ function World({ assets, onReady, reduced, journey }: { assets: PolarAssets; onR
   </>
 }
 
+// The later sections download one after the other as soon as the landscape has (see
+// downloads.ts), since scrolling cannot enter them before they are in. Workers unpack
+// them out of the way.
+// What the page and the graphics chip have to do for a section waits until the one
+// before it is ready, so that the landscape appears as early and moves as smoothly.
 function JourneySections(props: { noise: THREE.Texture; journey: React.RefObject<Journey>; reduced: boolean }) {
-  const [crystals, setCrystals] = useState(false)
-  const [rings, setRings] = useState(false)
+  const [landscapeReady, setLandscapeReady] = useState(false)
+  const [crystalsLoaded, setCrystalsLoaded] = useState(false)
+  const [crystalsReady, setCrystalsReady] = useState(false)
+  const invalidate = useThree(state => state.invalidate)
   useEffect(() => {
-    // Warm the next scene during the long wireframe entrance. Its lighting is
-    // already filtered, so preparing it no longer triggers a synchronous PMREM.
-    let crystalTimer: ReturnType<typeof setTimeout>, ringTimer: ReturnType<typeof setTimeout>
-    const prepareRings = () => { ringTimer = setTimeout(() => setRings(true),1800) }
-    const start = () => {
-      crystalTimer = setTimeout(() => setCrystals(true),250)
-    }
-    window.addEventListener('portfolio:crystal-ready',prepareRings,{once:true})
-    window.addEventListener('portfolio:scene-ready',start,{once:true})
-    if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') start()
-    return () => { window.removeEventListener('portfolio:scene-ready',start); window.removeEventListener('portfolio:crystal-ready',prepareRings); clearTimeout(crystalTimer); clearTimeout(ringTimer) }
-  }, [])
-  useFrame(() => {
-    const reverse = props.journey.current.reverseTarget !== undefined
-    if (!crystals && (props.journey.current.target > .02 || reverse)) setCrystals(true)
-    if (!rings && (props.journey.current.target > .6 || reverse)) setRings(true)
-  }, -1)
+    // As transitions, so that React sets a section up between frames.
+    const landscape = () => startTransition(() => setLandscapeReady(true)), crystals = () => startTransition(() => setCrystalsReady(true))
+    // Without the crystals, the rings take their turn.
+    const missing = () => { setCrystalsLoaded(true); crystals(); invalidate() }
+    window.addEventListener('portfolio:scene-ready',landscape,{once:true})
+    window.addEventListener('portfolio:crystal-ready',crystals,{once:true})
+    window.addEventListener('portfolio:section-missing',missing)
+    if (document.querySelector('#loader')?.getAttribute('data-ready') === 'true') landscape()
+    return () => { window.removeEventListener('portfolio:scene-ready',landscape); window.removeEventListener('portfolio:crystal-ready',crystals); window.removeEventListener('portfolio:section-missing',missing) }
+  }, [invalidate])
   return <>
-    {crystals && <Suspense fallback={null}><Crystal {...props} /></Suspense>}
-    {rings && <Suspense fallback={null}><Rings {...props} /></Suspense>}
+    <Suspense fallback={null}><Crystal {...props} start={landscapeReady} onLoaded={setCrystalsLoaded} /></Suspense>
+    {crystalsLoaded && <Suspense fallback={null}><Rings {...props} start={crystalsReady} /></Suspense>}
   </>
 }
 
@@ -523,14 +489,24 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let cancelled = false, loaded: PolarAssets | null = null
-    loadPolarAssets(gl).then(result => {
-      if (cancelled) result.dispose()
-      else { loaded = result; setAssets(result) }
-    }).catch(error => { if (!cancelled) { console.error('Polar scene:', error); setFailed(true); onReady() } })
+    void keepTrying(() => loadPolarAssets(gl), (error, times) => {
+      if (times !== 4) { console.warn(`Loading the landscape, try ${times}:`, error); return }
+      console.error('Polar scene:', error); setFailed(true); onReady()
+    }, () => cancelled).then(result => {
+      if (cancelled) result?.dispose()
+      else if (result) { loaded = result; setFailed(false); setAssets(result) }
+    })
+    // There is nothing else to do until those files are in. The files of the later
+    // sections follow at once and would hold up their code if it was asked for then.
+    socialMasks()
+    void crystalCode()
+    void ringCode()
     return () => { cancelled = true; loaded?.dispose() }
   // Initialize the GPU assets once per renderer, independently of overlay state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl])
+  useEffect(() => rehearseParticles(gl), [gl])
+  useEffect(() => () => closeDecoders(gl), [gl])
   if (failed) return <Html center><p className="scene-error">The landscape could not load. Please refresh.</p></Html>
   return assets && <World assets={assets} onReady={onReady} reduced={reduced} journey={journey} />
 }
@@ -538,30 +514,64 @@ function SceneController({ onReady, reduced, journey }: { onReady: () => void; r
 export default function App3D({ onReady, onLoading, reducedMotion, journey }: { onReady: () => void; onLoading: () => void; reducedMotion: boolean; journey: React.RefObject<Journey> }) {
   const [visible, setVisible] = useState(true)
   const [recovery, setRecovery] = useState(0)
-  const [contextFailed, setContextFailed] = useState(false)
+  const [waiting, setWaiting] = useState(false)
+  const [interrupted, setInterrupted] = useState(false)
+  const lost = useRef(-Infinity)
+  const rebuild = () => { onLoading(); setWaiting(false); setInterrupted(false); setRecovery(value => value + 1) }
   const recover = () => {
-    const app = document.querySelector<HTMLElement>('#app')
-    if (app) for (const key of ['heroReady','crystalReady','ringsReady']) delete app.dataset[key]
-    if (recovery > 0) { setContextFailed(true); onReady(); return }
-    onLoading()
-    setRecovery(value => value + 1)
+    const app = document.querySelector<HTMLElement>('#app'), again = performance.now() - lost.current < 60000
+    if (app) for (const key of ['heroReady','crystalReady','ringsReady','crystalError','ringsError']) delete app.dataset[key]
+    lost.current = performance.now()
+    // Phones take the graphics away whenever they need them elsewhere. Twice in a
+    // minute means that this one cannot spare them now, so leave it to the visitor.
+    if (again) { setInterrupted(true); onReady() } else { onLoading(); setWaiting(true) }
   }
+  useEffect(() => {
+    if (!waiting) return
+    let timer: ReturnType<typeof setTimeout>, refused = 0
+    const attempt = () => {
+      if (!document.hidden) {
+        if (hasGraphics()) { rebuild(); return }
+        if (++refused === 4) { setInterrupted(true); onReady() }
+      }
+      timer = setTimeout(attempt, 1500)
+    }
+    attempt()
+    return () => clearTimeout(timer)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting])
   useEffect(() => {
     const update = () => setVisible(!document.hidden)
     document.addEventListener('visibilitychange', update)
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
-  if (contextFailed) return <div className="fallback"><p>Graphics were interrupted.<br /><button onClick={() => { onLoading(); setContextFailed(false); setRecovery(0) }}>Reload the scene</button></p></div>
-  return <Canvas key={recovery} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: true, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'}>
+  if (interrupted) return <div className="fallback"><p>Graphics were interrupted.<br /><button onClick={() => { if (hasGraphics()) rebuild(); else location.reload() }}>Reload the scene</button></p></div>
+  if (waiting) return null
+  // The scene is drawn into the composer's own depth-tested HDR buffer; only a
+  // full-screen triangle ever reaches the canvas. Multisampling, depth and
+  // stencil storage there cost memory and a resolve per frame and change no pixel.
+  return <SceneAttempt key={recovery} onFailure={recover}><Canvas events={pointerEvents} resize={{ scroll: false, debounce: { scroll: 150, resize: 150 } }} dpr={recovery ? 1 : [1,1.5]} camera={{ position: [...heroPosition], fov: 30, near: .1, far: 1000 }} gl={{ antialias: false, depth: false, stencil: false, alpha: false, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NoToneMapping, powerPreference: 'high-performance' }} frameloop={visible ? reducedMotion ? 'demand' : 'always' : 'never'} onCreated={({ gl }) => {
+    // Asking every new shader for its messages waits for the graphics chip three times.
+    gl.debug.checkShaderErrors = process.env.NODE_ENV !== 'production'
+  }}>
     <color attach="background" args={['#a0a5b1']} />
     <ContextRecovery recover={recover} />
-    <FrameBudget reduced={reducedMotion} maximum={recovery ? 1 : 1.5} />
+    <DisplayClock />
+    <FrameBudget reduced={reducedMotion} />
     <FrameActivity reduced={reducedMotion} />
     <SkyMotion journey={journey} reduced={reducedMotion} />
     <ThemeLighting reduced={reducedMotion} />
     <JourneyMotion journey={journey} reduced={reducedMotion} />
     <SceneController onReady={onReady} reduced={reducedMotion} journey={journey} />
-  </Canvas>
+  </Canvas></SceneAttempt>
+}
+
+// A canvas that gets no graphics after all is one more interruption.
+class SceneAttempt extends Component<{ children: ReactNode; onFailure: () => void }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch() { this.props.onFailure() }
+  render() { return this.state.failed ? null : this.props.children }
 }
 
 function ContextRecovery({ recover }: { recover: () => void }) {
@@ -574,25 +584,40 @@ function ContextRecovery({ recover }: { recover: () => void }) {
   return null
 }
 
-function FrameBudget({ reduced, maximum }: { reduced: boolean; maximum: number }) {
-  const { gl, setDpr } = useThree()
-  const budget = useRef({ elapsed: 0, frames: 0, fast: 0 })
+function DisplayClock() {
+  const clock = useThree(state => state.clock)
+  useLayoutEffect(() => followDisplay(clock, addEffect), [clock])
+  return null
+}
+
+// Draw as many pixels as this device can sustain. resolution.ts makes the decisions.
+function FrameBudget({ reduced }: { reduced: boolean }) {
+  const { gl } = useThree()
+  const budget = useMemo(frameBudget, [])
+  const began = useRef(0)
+  useEffect(() => () => { resolution.scale = 1 }, [])
   useFrame((_, delta) => {
-    if (reduced || document.hidden) return
-    const sample = budget.current
-    // Exclude asset stalls and resumed tabs; measure sustained GPU pressure.
-    if (delta > .1) { sample.elapsed = 0; sample.frames = 0; sample.fast = 0; return }
-    sample.elapsed += delta; sample.frames++
-    if (sample.elapsed < 1.5) return
-    const average = sample.elapsed / sample.frames
-    const current = gl.getPixelRatio(), cap = Math.min(devicePixelRatio,maximum)
-    if (average > .022 && current > 1) { setDpr(Math.max(1,current-.25)); sample.fast = 0 }
-    else if (average < .018) {
-      sample.fast += sample.elapsed
-      if (sample.fast > 8 && current < cap) { setDpr(Math.min(cap,current+.25)); sample.fast = 0 }
-    } else sample.fast = 0
-    sample.elapsed = 0; sample.frames = 0
+    began.current = performance.now()
+    const loaded = isSettled(gl.domElement.closest<HTMLElement>('#app'), 'rings')
+    const scale = reduced ? 1 : adaptResolution(budget, delta, Math.max(.6, .75 / gl.getPixelRatio()), loaded)
+    if (scale === resolution.scale) return
+    resolution.scale = scale
+    gl.domElement.dataset.scale = scale.toFixed(3)
   }, -3)
+  useFrame(() => {
+    const deadline = reduced ? 0 : gpuDeadline(budget)
+    if (!deadline) return
+    const context = gl.getContext() as WebGL2RenderingContext, due = began.current + deadline, left = due - performance.now()
+    // The script alone used the whole frame. Waiting for the GPU may be part of that.
+    if (left <= 0) return
+    const drawn = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    if (!drawn) return
+    context.flush()
+    setTimeout(() => {
+      recordGpu(budget, context.getSyncParameter(drawn, context.SYNC_STATUS) === context.SIGNALED, performance.now() - due)
+      context.deleteSync(drawn)
+    }, left)
+  }, 2)
   return null
 }
 
@@ -677,8 +702,9 @@ function JourneyMotion({ journey, reduced }: { journey: React.RefObject<Journey>
     // hidden into a single visible camera step when it resumes.
     const requested = state.target
     const reverse = state.reverseTarget, forward = state.forwardTarget
-    const allReady = app?.dataset.heroReady === 'true' && app?.dataset.crystalReady === 'true' && app?.dataset.ringsReady === 'true'
-    state.target = readyJourneyTarget(requested, app?.dataset.heroReady === 'true', app?.dataset.crystalReady === 'true', app?.dataset.ringsReady === 'true')
+    const heroReady = app?.dataset.heroReady === 'true', crystalsSettled = isSettled(app, 'crystal'), ringsSettled = isSettled(app, 'rings')
+    const allReady = heroReady && crystalsSettled && ringsSettled
+    state.target = readyJourneyTarget(requested, heroReady, crystalsSettled, ringsSettled)
     const waiting = state.target !== requested || !allReady && (reverse !== undefined || forward !== undefined)
     if (!allReady) { delete state.reverseTarget; delete state.forwardTarget }
     if (app && app.dataset.scenePending !== String(waiting)) app.dataset.scenePending = String(waiting)

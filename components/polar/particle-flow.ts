@@ -83,6 +83,8 @@ export class ParticleFlow {
       // advection. Keep all seven passes asleep until a real stroke deposits
       // velocity; thereafter retain the complete fluid simulation and its tail.
       if(!this.disturbed)return
+      // Twelve seconds after the last stroke, under a millionth of it is left.
+      if(this.clock-this.lastSplat>12){this.clear();return}
       u.field.value=this.texture;draw(1,this.divergence)
       u.field.value=this.pressure[0].texture;draw(2,this.pressure[1]);swap(this.pressure)
       u.divergence.value=this.divergence.texture

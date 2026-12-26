@@ -1,7 +1,7 @@
 'use client'
 
 import { useFrame, useThree } from '@react-three/fiber'
-import { compileForTarget } from './shader-preparation'
+import { compileForTarget, passGeometry } from './shader-preparation'
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
@@ -41,7 +41,7 @@ export function useCrystalFrost(assets: CrystalAssets, interaction: RefObject<Cr
     // Compile and upload the feedback pass during loading. Previously its first
     // draw happened under the cursor on the first crystal, stalling that frame.
     const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1)
-    const geometry=new THREE.PlaneGeometry(2,2)
+    const geometry=passGeometry()
     const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false})
     scene.add(new THREE.Mesh(geometry,simulation.material))
     let cancelled=false

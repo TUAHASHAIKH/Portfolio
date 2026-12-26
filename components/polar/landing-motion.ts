@@ -18,8 +18,17 @@ function curve(t: number, x1: number, y1: number, x2: number, y2: number) {
 // Match the reference's uncompressed wireframe, materialization and camera timing.
 export const LANDING_DURATION = 8.2
 
+// Several layers read the pose of the same moment in every frame, long after the
+// entrance has finished. Solve its curves again only when that moment changes.
+let solved = NaN
+let pose: ReturnType<typeof solveLanding>
 export function landingPose(time: number, reduced = false) {
   const t = reduced ? LANDING_DURATION : time
+  if (t !== solved) { pose = solveLanding(t); solved = t }
+  return pose
+}
+
+function solveLanding(t: number) {
   const terrain = phase(t, .7, 7.5)
   return {
     iceVisible: t >= 1.1,
