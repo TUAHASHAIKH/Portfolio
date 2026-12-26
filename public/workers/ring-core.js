@@ -65,6 +65,8 @@ function planarDistance(planar, x, y) {
 }
 
 const SIZE = 128, LAYER = SIZE * SIZE, DISTANCE_SCALE = .2, HALF_DEPTH = .025, ROUNDING = .004
+// Eight megabytes that every icon fills anew.
+const distances = new Float32Array(SIZE ** 3)
 
 function distanceRow(plane, distances, from, to, depth, front) {
   for (let x = 0; x < SIZE; x++) {
@@ -97,7 +99,7 @@ function socialVolume(mask) {
     const distance = sqrt(toInside[i]) - sqrt(toOutside[i])
     planar[i] = (distance - sign(distance) * .5) * .43 / 256
   }
-  const plane = new Float32Array(LAYER), distances = new Float32Array(SIZE ** 3)
+  const plane = new Float32Array(LAYER)
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) plane[y * SIZE + x] = planarDistance(planar, (x + .5) * step - span * .5, (y + .5) * step - span * .5) + ROUNDING
   // An icon is as deep behind its middle as in front of it, so mirror the back.
   for (let z = 0; z < SIZE / 2; z++) {
