@@ -1,12 +1,33 @@
 import * as THREE from 'three'
 import { acquireDecoders } from './asset-decoders'
+import { shapeImage } from './particle-simulation'
 import { socialMasks } from './social-links'
+import { uploadOnce, uploadShapeOnce } from './upload-once'
 
 export type RingAssets = Awaited<ReturnType<typeof loadRingAssets>>
 type Floats = Float32Array<ArrayBuffer>
 type ParticleShapes = {
   positions: Floats; normals: Floats; particleUv: Floats; images: Floats[]; bounds: { center: number[]; radius: number }
   social: { positions: Floats; normals: Floats; volume: Uint8Array<ArrayBuffer>; volumeSize: number; distanceScale: number }[]
+}
+
+// What the graphics chip takes, so that nothing holds on to the arrays themselves.
+function makeGrains({ positions, normals, particleUv, bounds, social, images }: ParticleShapes) {
+  const core = new THREE.BufferGeometry()
+  core.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  core.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  core.setAttribute('particleUv', new THREE.BufferAttribute(particleUv, 2))
+  core.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(bounds.center), bounds.radius)
+  const icons = social.map((icon, index) => {
+    core.setAttribute(`socialPosition${index+1}`, new THREE.BufferAttribute(icon.positions, 3))
+    core.setAttribute(`socialNormal${index+1}`, new THREE.BufferAttribute(icon.normals, 3))
+    const texture = uploadOnce(new THREE.Data3DTexture(icon.volume, icon.volumeSize, icon.volumeSize, icon.volumeSize))
+    texture.minFilter = texture.magFilter = THREE.LinearFilter
+    texture.userData.distanceScale = icon.distanceScale
+    texture.needsUpdate = true
+    return texture
+  })
+  return { core: uploadShapeOnce(core), icons, shapes: images.map(image => uploadOnce(shapeImage(image))) }
 }
 
 // Decode independently of the landing scene. One decoder worker keeps scrolling
@@ -17,8 +38,8 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
   // The particle shapes take the longest. Three of them are icons that need no
   // download, so their worker makes those while the sculpture is on its way.
   const worker = new Worker('/workers/ring-core.js'), masks = socialMasks()
-  const made = new Promise<ParticleShapes>((resolve, reject) => {
-    worker.onmessage = event => resolve(event.data)
+  const made = new Promise<ReturnType<typeof makeGrains>>((resolve, reject) => {
+    worker.onmessage = event => resolve(makeGrains(event.data))
     worker.onerror = event => reject(new Error(event.message))
   })
   made.catch(() => {}) // Reported below, where it is waited for.
@@ -30,7 +51,7 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
     return result
   }
   async function texture(name: string, repeat = false, data = false) {
-    const result = (await loadTexture(name, data)).clone()
+    const result = await loadTexture(name, data)
     result.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace
     if (repeat) result.wrapS = result.wrapT = THREE.RepeatWrapping
     result.needsUpdate = true; resources.push(result)
@@ -39,23 +60,10 @@ export async function loadRingAssets(renderer: THREE.WebGLRenderer) {
   async function particles(volume: THREE.Texture) {
     const image = volume.image as { data: Uint8Array; width: number }, data = image.data.slice()
     worker.postMessage({ data, size: image.width }, [data.buffer])
-    const { positions, normals, particleUv, bounds, social, images } = await answered(made)
+    const { core, icons, shapes } = await answered(made)
     worker.terminate()
-    const core = new THREE.BufferGeometry(), volumes = [volume]
-    resources.push(core)
-    core.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    core.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-    core.setAttribute('particleUv', new THREE.BufferAttribute(particleUv, 2))
-    core.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(bounds.center), bounds.radius)
-    social.forEach((icon, index) => {
-      core.setAttribute(`socialPosition${index+1}`, new THREE.BufferAttribute(icon.positions, 3))
-      core.setAttribute(`socialNormal${index+1}`, new THREE.BufferAttribute(icon.normals, 3))
-      const texture = new THREE.Data3DTexture(icon.volume, icon.volumeSize, icon.volumeSize, icon.volumeSize)
-      texture.minFilter = texture.magFilter = THREE.LinearFilter
-      texture.userData.distanceScale = icon.distanceScale
-      texture.needsUpdate = true; volumes.push(texture); resources.push(texture)
-    })
-    return { core, shapes: images, volume, volumes }
+    resources.push(core, ...icons, ...shapes)
+    return { core, shapes, volume, volumes: [volume, ...icons] }
   }
   try {
     const [grains, outer, inner, plasma, floor, outerMap, outerGlow, innerMap, innerGlow, floorMap, clouds, triangles, blue, scroll] = await Promise.all([

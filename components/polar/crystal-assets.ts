@@ -39,7 +39,7 @@ export async function loadCrystalAssets(renderer: THREE.WebGLRenderer) {
     return Object.assign(result, { raycast: blockRaycast(result) })
   }
   async function texture(name: string, color = false, packed = false) {
-    const result = (await loadTexture(name, packed)).clone()
+    const result = await loadTexture(name, packed)
     result.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace
     result.magFilter = THREE.LinearFilter
     result.minFilter = result.mipmaps.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter

@@ -48,7 +48,7 @@ export async function loadPolarAssets(renderer: THREE.WebGLRenderer) {
     return result
   }
   async function texture(name: string, data = false, packed = false) {
-    const result = (await loadTexture(name, packed)).clone()
+    const result = await loadTexture(name, packed)
     result.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace
     if (data) { result.magFilter = THREE.LinearFilter; result.minFilter = THREE.LinearFilter }
     result.needsUpdate = true

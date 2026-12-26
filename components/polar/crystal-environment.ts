@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js'
+import { uploadOnce } from './upload-once'
 
 export function decodeCrystalEnvironment(buffer: ArrayBuffer) {
   const header=new DataView(buffer)
@@ -20,7 +21,7 @@ export async function loadCrystalEnvironment(renderer: THREE.WebGLRenderer) {
     const response=await fetch('/scene/textures/crystal_environment.bin.gz')
     if(!response.ok||!response.body)throw new Error('Environment unavailable')
     const buffer=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-    const texture=decodeCrystalEnvironment(buffer)
+    const texture=uploadOnce(decodeCrystalEnvironment(buffer))
     return {texture,dispose:()=>texture.dispose()}
   }catch {
     // Older browsers and interrupted downloads retain the original HDR path.

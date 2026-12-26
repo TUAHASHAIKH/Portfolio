@@ -21,7 +21,7 @@ async function load(name) {
 }
 const { makeIceBatch } = await import(await load('ice-batch'))
 const { compileForTarget } = await import(await load('shader-preparation'))
-const { ParticleSimulation } = await import(await load('particle-simulation'))
+const { ParticleSimulation, shapeImage } = await import(await load('particle-simulation'))
 const { ParticleFlow } = await import(await load('particle-flow'))
 const { readyJourneyTarget } = await import(await load('scene-readiness'))
 const { adaptResolution, frameBudget, gpuDeadline, recordGpu } = await import(await load('resolution'))
@@ -266,7 +266,7 @@ test('shader preparation uses the HDR destination and restores it before awaitin
 })
 
 test('the simulation keeps all 150,000 contact grains in buffers of the size their images have', () => {
-  const volume=new THREE.Texture(),image=new Float32Array(256*586*4)
+  const volume=new THREE.Texture(),image=shapeImage(new Float32Array(256*586*4))
   const simulation=new ParticleSimulation([image,image,image,image],[volume])
   assert.equal(simulation.position.image.width,256)
   assert.equal(simulation.position.image.height,586)
@@ -274,7 +274,7 @@ test('the simulation keeps all 150,000 contact grains in buffers of the size the
   // On phones that cannot draw into full floats.
   const coarse=new ParticleSimulation([image,image,image,image],[volume],false)
   assert.equal(coarse.position.type,THREE.HalfFloatType);assert.equal(coarse.velocity.type,THREE.HalfFloatType)
-  coarse.dispose();simulation.dispose();volume.dispose()
+  coarse.dispose();simulation.dispose();image.dispose();volume.dispose()
 })
 
 // A 60 Hz screen fed by a device whose GPU time grows with the pixels it draws.

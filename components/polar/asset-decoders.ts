@@ -3,6 +3,7 @@ import { LinearSRGBColorSpace } from 'three'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { patience } from './keep-trying'
+import { uploadOnce } from './upload-once'
 
 // Three exposes this task API at runtime, but its companion typings omit it.
 type GeometryDecoder = DRACOLoader & { decodeGeometry(buffer: ArrayBuffer, config: object): Promise<THREE.BufferGeometry> }
@@ -78,7 +79,7 @@ export function acquireDecoders(renderer: THREE.WebGLRenderer) {
     useUniqueIDs: true,
     vertexColorSpace: LinearSRGBColorSpace,
   }))
-  const decode = (file: ArrayBuffer) => current.answered(new Promise<THREE.Texture>((resolve, reject) => current.ktx.parse(file, resolve, reject)))
+  const decode = (file: ArrayBuffer) => current.answered(new Promise<THREE.Texture>((resolve, reject) => current.ktx.parse(file, resolve, reject)).then(uploadOnce))
   // Packed ones are stored as plain pixels under Zstandard packing.
   const loadTexture = async (name: string, packed = false) => {
     const url = `/scene/textures/${name}.ktx2`
