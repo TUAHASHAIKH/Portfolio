@@ -1,7 +1,11 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
+// The picture in link previews is fetched from outside, so it needs the public address.
+// Vercel provides it; NEXT_PUBLIC_SITE_URL is for another host or domain.
+const site = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'
+const onVercel = process.env.VERCEL_PROJECT_PRODUCTION_URL
 export const metadata: Metadata = {
- metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'),
+ metadataBase: new URL(onVercel && site.startsWith('http://localhost') ? `https://${onVercel}` : site),
  icons: { icon: [{ url: '/icon.svg', type: 'image/svg+xml' }, { url: '/icon-dark-32x32.png', sizes: '32x32', type: 'image/png' }], apple: '/apple-icon.png' },
  title: 'Tuaha Shaikh',
  description: 'Tuaha Shaikh. Software engineering, full-stack development, and artificial intelligence. An interactive exploration.',
